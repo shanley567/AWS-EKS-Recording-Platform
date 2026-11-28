@@ -1,6 +1,8 @@
 # Radio Recording Platform
 
-A cloud-native platform prototype for generating, storing, monitoring, and operating recording data on AWS.
+The Radio Recording Platform is a cloud-native platform engineering project built on AWS and Kubernetes. It demonstrates infrastructure provisioning with Terraform, workload deployment on Amazon EKS, workload identity using IRSA, resilience through persistent storage and recovery workflows, and production-style observability using Prometheus and Grafana.
+
+The platform focuses on operational excellence, business-health monitoring, fault injection, recovery validation, and end-to-end platform reliability rather than application functionality alone.
 
 The platform demonstrates:
 
@@ -81,6 +83,12 @@ Future roadmap items include live radio stream ingestion and production-grade me
 | Recording gap fault-injection validation           | ✅ Implemented |
 | Business-health dashboards                         | ✅ Implemented |
 | AlertManager integration                           | 🚧 In Progress |
+| Persistent volume backed upload spool              | ✅ Implemented |
+| Upload retry workflows                             | ✅ Implemented |
+| Recovery backlog monitoring                        | ✅ Implemented |
+| Spool health dashboards                            | ✅ Implemented |
+| Recording freshness SLA monitoring                 | ✅ Implemented |
+| Cluster health dashboards                          | ✅ Implemented |
 | Dedicated recording-gap detection service          | Planned        |
 | Real radio stream recording                        | Planned        |
 
@@ -110,7 +118,8 @@ GitHub Actions
               ▼
       Kubernetes Workloads
        ├── Synthetic Generator
-       ├── Service Account
+       ├── Upload Recovery Logic
+       ├── Persistent Volume
        ├── Health Endpoints
        ├── Startup Probe
        ├── Readiness Probe
@@ -123,16 +132,13 @@ GitHub Actions
          Amazon S3
               │
               ▼
-   Business Health Metrics
+      Recovery Metrics
               │
               ▼
           Prometheus
               │
               ▼
            Grafana
-              │
-              ▼
-     RecordingGapDetected
 ```
 
 The application uses IAM Roles for Service Accounts (IRSA) to access AWS services without embedding credentials inside pods.
@@ -186,16 +192,24 @@ The synthetic generator creates JSON recording records, uploads them to Amazon S
 Generate Recording
         │
         ▼
-Create Local File
+Persist To Spool
         │
         ▼
-Upload to Amazon S3
+Upload To Amazon S3
         │
-        ▼
-Delete Local File
+        ├── Success
+        │      ▼
+        │ Delete Local File
         │
-        ▼
-Repeat
+        └── Failure
+               ▼
+        Retain In Spool
+               ▼
+         Retry Worker
+               ▼
+          Upload Success
+               ▼
+        Delete Local File
 ```
 
 Example record:
@@ -291,6 +305,12 @@ The platform has been validated against the following operational scenarios:
 - Alert lifecycle validation
 - Prometheus alert recovery validation
 - Recording freshness metric validation
+- Persistent volume validation
+- Upload recovery validation
+- Retry workflow validation
+- Backlog recovery validation
+- Recovery metrics validation
+- Spool monitoring validation
 
 This validation demonstrates that the platform can be recreated, monitored, operated, and fault-tested using documented procedures.
 
@@ -371,6 +391,9 @@ The following custom Prometheus metrics are exported:
 | latest_successful_upload_timestamp | Latest successful recording delivery timestamp |
 | upload_duration_seconds            | Upload latency histogram                       |
 | generation_cycle_duration_seconds  | Generation cycle latency histogram             |
+| spool_files_pending                | Files awaiting upload                          |
+| spool_oldest_file_age_seconds      | Age of oldest queued file                      |
+| upload_retries_total               | Total upload recovery attempts                 |
 
 Metrics are exposed through:
 
@@ -419,26 +442,60 @@ The platform includes a custom operational dashboard designed using SRE-focused 
 
 ### KPI Dashboards
 
+### KPI Dashboards
+
 Business KPIs:
 
 - Total recordings generated (24h)
 - Successful uploads (24h)
-- Failed uploads (1h)
-- Upload failure rate (1h)
-- Recording generation rate
+- Success rate
+- Recording gaps detected
+- Upload latency P95
+- Uploads vs recordings
 
-Platform Performance:
+### Platform Performance
 
-- Average upload duration
-- Upload duration per station
+- Upload duration by station
 - Generation cycle duration
 
-Platform Health:
+### Platform Health
 
 - Generator pod availability
+- Active generator pods
 - Pod restart monitoring
 - Container memory utilisation
 - Container CPU utilisation
+
+### Business Health
+
+- Recording delivery age
+- Oldest recording delivery
+- Recording gap candidates
+- Active uploading stations
+- Upload freshness SLA
+- Stations breaching SLA
+
+### Spool Health
+
+- Files waiting for upload
+- Oldest file in spool
+- Upload retries
+- Spool growth trend
+
+### Recovery Metrics
+
+- Upload successes
+- Upload failures
+- Retry activity
+- Upload success ratio
+- Queue drain rate
+
+### Cluster Health
+
+- Ready nodes
+- Pending pods
+- Node memory usage
+- Node CPU usage
 
 The dashboard uses `increase()` and `rate()` functions to ensure metrics remain accurate across pod restarts and rolling deployments.
 
@@ -659,33 +716,26 @@ Operational testing identified several future enhancement opportunities.
 
 ## Upload Recovery and Persistence
 
-Testing demonstrated that failed uploads remain within pod-local storage but are not durable across pod replacement.
+Upload recovery has been implemented using a Kubernetes PersistentVolume.
 
-Current behaviour:
+Files are written to a persistent spool before upload attempts.
 
-```text
-Generate File
-↓
-Upload Failure
-↓
-Retain File In Pod Filesystem
-↓
-Pod Replacement
-↓
-File Lost
-```
+Failed uploads remain on disk and are retried automatically until successful delivery.
 
-Future requirements:
+This design allows recovery from:
 
-- Persistent temporary file storage
-- Automatic upload retries
-- Retry metrics
-- Recovery backlog monitoring
-- Recovery backlog alerting
-- Recovery after pod restart
-- Recovery after node replacement
+- Application restarts
+- Pod recreation
+- Deployment rollouts
+- Temporary AWS connectivity issues
+- Temporary IAM/IRSA failures
 
----
+Validation included:
+
+- Deliberate upload failures
+- IRSA misconfiguration
+- Pod restarts
+- Recovery verification after upload restoration
 
 ## Cluster Capacity
 
@@ -877,22 +927,25 @@ Always verify:
 - SLO monitoring
 - Multi-environment promotion
 - Automated recovery workflows
-- Durable upload recovery
-- Upload retry workflows
-- Persistent temporary recording storage
-
+✅ Persistent upload recovery
+✅ Retry workflows
+✅ Recovery metrics
+✅ Spool health monitoring
+✅ Queue backlog observability
 ---
 
 # Release Milestones
 
-| Release | Capability                                                    |
-| ------- | ------------------------------------------------------------- |
-| v0.5.4  | Health probes, non-root containers, Grafana dashboard         |
-| v0.5.5  | Dynamic station onboarding using stations.yaml                |
-| v0.5.6  | Deployment-safe observability and operational KPIs            |
-| v0.5.7  | Prometheus alerting and operational validation                |
-| v0.6.2  | Recording freshness monitoring and business-health dashboards |
-| v0.6.3  | Recording gap detection and alert lifecycle validation        |
+| Release | Capability                                                                  |
+| ------- | -------------------------------------------------------------               |
+| v0.5.4  | Health probes, non-root containers, Grafana dashboard                       |
+| v0.5.5  | Dynamic station onboarding using stations.yaml                              |
+| v0.5.6  | Deployment-safe observability and operational KPIs                          |
+| v0.5.7  | Prometheus alerting and operational validation                              |
+| v0.6.2  | Recording freshness monitoring and business-health dashboards               |
+| v0.6.3  | Recording gap detection and alert lifecycle validation                      |
+| v0.7.0  | Persistent upload spool, retry workflows and recovery observability         |
+| v0.7.1  | SRE-focused business-health, recovery-health and cluster-health dashboards  |
 
 ---
 
@@ -944,7 +997,7 @@ Escalation policies
 
 - Live radio stream ingestion
 - Recording segment management
-- Upload retries
+✅ Upload retries
 - Delivery validation
 
 ## Phase 6 - Production Hardening
