@@ -1,166 +1,261 @@
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = "Stop"
 
-# Command 1
+function Write-Step {
+    param([string]$Message)
+
+    Write-Host ""
+    Write-Host "========================================================" -ForegroundColor Cyan
+    Write-Host $Message -ForegroundColor Green
+    Write-Host "========================================================" -ForegroundColor Cyan
+}
+
+#------------------------------------------------------------
+# Terraform
+#------------------------------------------------------------
+
+Write-Step "Terraform"
+
 Set-Location "C:\Users\js105\Documents\Coding_portfolio\radio-recording-platform\terraform"
 
-###############################################
-# Run terraform plan manually first to check for any issues before applying
-###############################################
+Write-Host "Run terraform plan manually before continuing." -ForegroundColor Yellow
 
-# Command 2
 terraform apply
 
-###############################################
-# Requires yes to be entered to confirm the apply
-###############################################
+#------------------------------------------------------------
+# AWS / EKS
+#------------------------------------------------------------
 
-# Command 3
+Write-Step "Updating kubeconfig"
+
 aws eks update-kubeconfig `
-  --region eu-west-2 `
-  --name radio-platform
+    --region eu-west-2 `
+    --name radio-platform
 
-# Command 4
 kubectl get nodes
 
-# Command 5
 kubectl get pods -n kube-system
 
-# Command 6
+#------------------------------------------------------------
+# ECR
+#------------------------------------------------------------
+
+Write-Step "Verifying ECR"
+
 aws ecr describe-repositories `
---repository-names synthetic-generator `
---region eu-west-2
-|  Select-String -Pattern '"repositories"' -Context 1,10
+    --repository-names synthetic-generator `
+    --region eu-west-2 |
+    Select-String '"repositories"' -Context 1,10
 
-# Command 7
+Write-Step "Docker Login"
+
 aws ecr get-login-password `
---region eu-west-2 |
+    --region eu-west-2 |
 docker login `
---username AWS `
---password-stdin `
-548722508417.dkr.ecr.eu-west-2.amazonaws.com
+    --username AWS `
+    --password-stdin `
+    548722508417.dkr.ecr.eu-west-2.amazonaws.com
 
+Write-Step "Push Container"
 
-# Command 8
 docker push `
-548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.0
+    548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.0
 
-# Command 9
 aws ecr describe-images `
---repository-name synthetic-generator `
-|  Select-String -Pattern '"imageTags"' -Context 0,2
+    --repository-name synthetic-generator |
+    Select-String '"imageTags"' -Context 0,2
+
+#------------------------------------------------------------
+# Kubernetes Application
+#------------------------------------------------------------
 
 Set-Location "C:\Users\js105\Documents\Coding_portfolio\radio-recording-platform"
 
-# Command 10
+Write-Step "Deploy Namespace"
+
 kubectl apply -f kubernetes/namespace.yaml
-# Command 11
+
 kubectl get ns
 
+Write-Step "Deploy Service Account"
 
-# Command 12
 kubectl apply -f kubernetes/serviceaccount.yaml
 
-# Command 13
-kubectl get sa `
--n radio-platform
+kubectl get sa -n radio-platform
 
-# Command 14
 kubectl get sa `
-synthetic-generator `
--n radio-platform `
--o yaml |
-Select-String "role-arn" -Context 0,1
+    synthetic-generator `
+    -n radio-platform `
+    -o yaml |
+    Select-String "role-arn" -Context 0,1
 
-# Command 15
+#------------------------------------------------------------
+# Persistent Storage
+#------------------------------------------------------------
+
+Write-Step "Deploy Persistent Storage"
+
+kubectl apply -f kubernetes/persistent-volume-claim.yaml
+
+kubectl get pvc `
+    -n radio-platform
+
+kubectl wait `
+    --for=condition=Bound `
+    pvc/synthetic-generator-spool `
+    -n radio-platform `
+    --timeout=120s
+
+#------------------------------------------------------------
+# Application Deployment
+#------------------------------------------------------------
+
+Write-Step "Deploy Application"
+
 kubectl apply -f kubernetes/deployment.yaml
 
-# Command 16
-kubectl rollout status deployment/synthetic-generator `
--n radio-platform
+kubectl rollout status `
+    deployment/synthetic-generator `
+    -n radio-platform `
+    --timeout=300s
 
-# Command 17
 kubectl get pods `
--n radio-platform
+    -n radio-platform `
+    -o wide
 
-# Command 18
+Write-Step "Deploy Service"
+
 kubectl apply -f kubernetes/service.yaml
 
-# Command 19
 kubectl get svc `
--n radio-platform `
---show-labels
+    -n radio-platform `
+    --show-labels
 
-# Command 20
-kubectl logs deployment/synthetic-generator `
--n radio-platform `
---tail=50
+#------------------------------------------------------------
+# Logs
+#------------------------------------------------------------
 
-## Command 21
-# kubectl exec `
-# -n radio-platform `
-# <pod-name> `
-# -- env | findstr AWS
+Write-Step "Recent Application Logs"
 
-# Command 22
+kubectl logs `
+    deployment/synthetic-generator `
+    -n radio-platform `
+    --tail=25
+
+#------------------------------------------------------------
+# PVC Verification
+#------------------------------------------------------------
+
+Write-Step "Verify Spool Mount"
+
+$PodName = kubectl get pod `
+    -n radio-platform `
+    -l app=synthetic-generator `
+    -o jsonpath="{.items[0].metadata.name}"
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- df -h
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- ls -la /spool
+
+#------------------------------------------------------------
+# Verify Uploads
+#------------------------------------------------------------
+
+Write-Step "Verify S3 Uploads"
+
 aws s3 ls `
-s3://jsp-radio-recordings-bucket-2026-demo/
+    s3://jsp-radio-recordings-bucket-2026-demo/ `
+    --recursive `
+    | Select-Object -First 20
 
-# Command 23
-kubectl create namespace monitoring
+#------------------------------------------------------------
+# Monitoring Stack
+#------------------------------------------------------------
 
-# Command 24
-helm repo add prometheus-community `
-https://prometheus-community.github.io/helm-charts
+Write-Step "Monitoring"
 
-# Command 25
+kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+
+helm repo add `
+    prometheus-community `
+    https://prometheus-community.github.io/helm-charts
+
 helm repo update
 
-# Command 26
-helm install monitoring `
-prometheus-community/kube-prometheus-stack `
--n monitoring
+helm upgrade --install `
+    monitoring `
+    prometheus-community/kube-prometheus-stack `
+    -n monitoring
 
-###############################################
-# Sleep required
-###############################################
+Write-Step "Waiting For Prometheus Stack"
 
-# Command 27
+kubectl rollout status `
+    deployment/monitoring-grafana `
+    -n monitoring `
+    --timeout=300s
+
+kubectl get pods `
+    -n monitoring
+
+#------------------------------------------------------------
+# Observability
+#------------------------------------------------------------
+
+Write-Step "Deploy Observability"
+
 kubectl apply `
--f observability/servicemonitor.yaml
+    -f observability/servicemonitor.yaml
 
-# Command 28
 kubectl apply `
--f observability/prometheus-rules.yaml
+    -f observability/prometheus-rules.yaml
 
-# Command 29
 kubectl get prometheusrules `
--n monitoring
+    -n monitoring
 
-# Command 30
 kubectl get prometheusrule `
-radio-platform-alerts `
--n monitoring `
---show-labels
+    radio-platform-alerts `
+    -n monitoring `
+    --show-labels
 
-#############################################
-# Verify promethius to ports
-#############################################
+#------------------------------------------------------------
+# Grafana
+#------------------------------------------------------------
 
-#############################################
-# Verify Grafana to ports
-#############################################
+Write-Step "Grafana Credentials"
 
-#############################################
-# Verify Health endpoints
-#############################################
+$GrafanaPassword = [System.Text.Encoding]::UTF8.GetString(
+    [System.Convert]::FromBase64String(
+        (
+            kubectl get secret `
+                monitoring-grafana `
+                -n monitoring `
+                -o jsonpath="{.data.admin-password}"
+        )
+    )
+)
 
-# Command 31
-[System.Text.Encoding]::UTF8.GetString(
-[System.Convert]::FromBase64String(
-(kubectl get secret `
--n monitoring `
-monitoring-grafana `
--o jsonpath="{.data.admin-password}")
-))
+Write-Host ""
+Write-Host "Grafana Admin Password:" -ForegroundColor Yellow
+Write-Host $GrafanaPassword -ForegroundColor Green
 
-Write-Host "Setup complete."
+#------------------------------------------------------------
+# Health Checks
+#------------------------------------------------------------
+
+Write-Step "Platform Verification"
+
+kubectl get pods -n radio-platform
+
+kubectl get pvc -n radio-platform
+
+kubectl get servicemonitors -A
+
+kubectl get prometheusrules -A
+
+Write-Host ""
+Write-Host "Setup complete." -ForegroundColor Green
