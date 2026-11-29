@@ -126,6 +126,9 @@ spec:
             - name: FAULT_INJECTION_STATION
               value: ""
 
+            - name: MAX_RETRY_ATTEMPTS
+              value: "10" 
+
           ports:
 
             # Metrics and health endpoints.
