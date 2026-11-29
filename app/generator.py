@@ -523,7 +523,14 @@ def update_retry_metadata(
 
     # Just initial logging for now
     # Future will inclide a DLQ
-    if metadata["retry_count"] >= 10:
+    MAX_RETRY_ATTEMPTS = int(
+        os.getenv(
+            "MAX_RETRY_ATTEMPTS",
+            "10"
+        )
+    )
+
+    if metadata["retry_count"] >= MAX_RETRY_ATTEMPTS:
 
         logger.error(
             "Retry threshold exceeded | file=%s",
