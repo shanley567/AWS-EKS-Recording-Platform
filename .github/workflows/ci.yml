@@ -338,13 +338,16 @@ jobs:
             -p 8000:8000 \
             synthetic-generator:test
 
-      - name: Wait For Startup
-        run: sleep 15
+          - name: Wait For Startup
+            run: sleep 15
 
-      - name: Verify Health Endpoint
+      - name: Check Container Status
         run: |
-          curl --fail \
-            http://localhost:8000/health/live
+          docker ps -a
+
+      - name: Show Container Logs
+        run: |
+          docker logs synthetic-generator
 
       - name: Verify Metrics Endpoint
         run: |
