@@ -99,11 +99,11 @@ kubectl apply -f kubernetes/persistent-volume-claim.yaml
 kubectl get pvc `
     -n radio-platform
 
-kubectl wait `
+kubectl get pvc -n radio-platform `
     --for=condition=Bound `
-    pvc/synthetic-generator-spool `
+    pvc/generator-storage `
     -n radio-platform `
-    --timeout=120s
+    --timeout=60s
 
 #------------------------------------------------------------
 # Application Deployment
@@ -131,7 +131,7 @@ kubectl get svc `
     --show-labels
 
 #------------------------------------------------------------
-# Logs
+# Application Logs
 #------------------------------------------------------------
 
 Write-Step "Recent Application Logs"
@@ -142,25 +142,76 @@ kubectl logs `
     --tail=25
 
 #------------------------------------------------------------
-# PVC Verification
+# Persistent Storage Verification
 #------------------------------------------------------------
 
-Write-Step "Verify Spool Mount"
+Write-Step "Verify Persistent Storage"
 
 $PodName = kubectl get pod `
     -n radio-platform `
     -l app=synthetic-generator `
     -o jsonpath="{.items[0].metadata.name}"
 
+Write-Host ""
+Write-Host "Current Pod" -ForegroundColor Yellow
+Write-Host $PodName
+
+Write-Host ""
+Write-Host "Mounted Filesystems" -ForegroundColor Yellow
+
 kubectl exec `
     -n radio-platform `
     $PodName `
     -- df -h
 
+Write-Host ""
+Write-Host "Application Environment" -ForegroundColor Yellow
+
 kubectl exec `
     -n radio-platform `
     $PodName `
-    -- ls -la /spool
+    -- sh -c "env | grep OUTPUT_DIR"
+
+Write-Host ""
+Write-Host "Persistent Volume Root" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- ls -la /data
+
+Write-Host ""
+Write-Host "Recording Storage Location" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- ls -la /data/output
+
+Write-Host ""
+Write-Host "Stored Recording Files (first 20)" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- sh -c "find /data/output -type f | head -20"
+
+Write-Host ""
+Write-Host "Creating PVC Persistence Test File" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- touch /data/persistence-test.txt
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- ls -la /data
+
+Write-Host ""
+Write-Host "PVC persistence file created." -ForegroundColor Green
+Write-Host "After a rollout restart, verify persistence-test.txt still exists." -ForegroundColor Yellow
 
 #------------------------------------------------------------
 # Verify Uploads
@@ -170,8 +221,8 @@ Write-Step "Verify S3 Uploads"
 
 aws s3 ls `
     s3://jsp-radio-recordings-bucket-2026-demo/ `
-    --recursive `
-    | Select-Object -First 20
+    --recursive |
+    Select-Object -Last 10
 
 #------------------------------------------------------------
 # Monitoring Stack
@@ -179,7 +230,10 @@ aws s3 ls `
 
 Write-Step "Monitoring"
 
-kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+kubectl create namespace monitoring `
+    --dry-run=client `
+    -o yaml |
+    kubectl apply -f -
 
 helm repo add `
     prometheus-community `
@@ -244,7 +298,7 @@ Write-Host "Grafana Admin Password:" -ForegroundColor Yellow
 Write-Host $GrafanaPassword -ForegroundColor Green
 
 #------------------------------------------------------------
-# Health Checks
+# Platform Verification
 #------------------------------------------------------------
 
 Write-Step "Platform Verification"
