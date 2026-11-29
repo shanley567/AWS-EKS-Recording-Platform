@@ -38,7 +38,7 @@ STATIONS_FILE = APP_DIR / "stations.yaml"
 OUTPUT_DIR = Path(
     os.getenv(
         "OUTPUT_DIR",
-        "/data/output"
+        "/app/output"
     )
 )
 
