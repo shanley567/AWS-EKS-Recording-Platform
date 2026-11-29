@@ -174,3 +174,9 @@ spec:
 
       - name: GENERATION_INTERVAL_SECONDS
         value: "60"
+
+      - name: RETRY_BASE_DELAY_SECONDS
+        value: "30"
+
+      - name: MAX_RETRY_DELAY_SECONDS
+        value: "900"
