@@ -423,10 +423,26 @@ def calculate_backoff_seconds(
     retry_count: int
 ) -> int:
 
-    return min(
-        30 * (2 ** retry_count),
-        900
+    RETRY_BASE_DELAY_SECONDS = int(
+        os.getenv(
+            "RETRY_BASE_DELAY_SECONDS",
+            "30"
+        )
     )
+
+    MAX_RETRY_DELAY_SECONDS = int(
+        os.getenv(
+            "MAX_RETRY_DELAY_SECONDS",
+            "900"
+        )
+    )
+    
+    return min(
+    RETRY_BASE_DELAY_SECONDS *
+    (2 ** retry_count),
+
+    MAX_RETRY_DELAY_SECONDS
+)
 
 
 # ----------------------------------------------------------
