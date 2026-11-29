@@ -33,7 +33,13 @@ BUCKET_NAME = os.getenv(
 )
 
 APP_DIR = Path(__file__).parent
-STATIONS_FILE = APP_DIR / "stations.yaml"
+
+STATIONS_FILE = Path(
+    os.getenv(
+        "STATIONS_CONFIG_PATH",
+        APP_DIR / "stations.local.yaml"
+    )
+)
 
 OUTPUT_DIR = Path(
     os.getenv(
