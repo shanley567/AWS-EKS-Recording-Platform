@@ -183,7 +183,7 @@ jobs:
           import yaml
 
           with open(
-              "app/stations.yaml",
+              "kubernetes/stations-configmap.yaml",
               "r",
               encoding="utf-8"
           ) as file:
