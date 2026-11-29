@@ -1,8 +1,14 @@
+import os
 import json
 import logging
 import random
 import time
-from datetime import UTC, datetime
+from datetime import (
+    UTC,
+    datetime,
+    timedelta,
+    timezone
+)
 from pathlib import Path
 from threading import Thread
 
@@ -16,19 +22,37 @@ from prometheus_client import (
     generate_latest,
     Gauge
 )
-from pathlib import Path
 
 # ------------------------------------------------------------------
 # CONFIGURATION
 # ------------------------------------------------------------------
 
-BUCKET_NAME = "jsp-radio-recordings-bucket-2026-demo"
+BUCKET_NAME = os.getenv(
+    "S3_BUCKET_NAME",
+    "jsp-radio-recordings-bucket-2026-demo"
+)
 
 APP_DIR = Path(__file__).parent
 STATIONS_FILE = APP_DIR / "stations.yaml"
 
-OUTPUT_DIR = Path("output")
-OUTPUT_DIR.mkdir(exist_ok=True)
+OUTPUT_DIR = Path(
+    os.getenv(
+        "OUTPUT_DIR",
+        "/app/output"
+    )
+)
+
+OUTPUT_DIR.mkdir(
+    parents=True,
+    exist_ok=True
+)
+
+GENERATION_INTERVAL_SECONDS = int(
+    os.getenv(
+        "GENERATION_INTERVAL_SECONDS",
+        "60"
+    )
+)
 
 # ------------------------------------------------------------------
 # TESTING CONFIGURATION
@@ -53,8 +77,16 @@ OUTPUT_DIR.mkdir(exist_ok=True)
 # FAULT_INJECTION_STATION = "station-004"
 FAULT_INJECTION_STATION = None
 
+LOG_LEVEL = os.getenv(
+    "LOG_LEVEL",
+    "INFO"
+).upper()
+
 logging.basicConfig(
-    level=logging.INFO,
+    level=getattr(
+        logging,
+        LOG_LEVEL
+    ),
     format="%(asctime)s %(levelname)-8s %(message)s"
 )
 
@@ -216,6 +248,21 @@ latest_successful_upload_timestamp = Gauge(
     ["station"]
 )
 
+spool_files_pending = Gauge(
+    "spool_files_pending",
+    "Files waiting for upload"
+)
+
+upload_retries_total = Counter(
+    "upload_retries_total",
+    "Total upload retries"
+)
+
+spool_oldest_file_age_seconds = Gauge(
+    "spool_oldest_file_age_seconds",
+    "Age of oldest file in spool"
+)
+
 # ----------------------------------------------------------
 # Initialise upload timestamp metrics.
 #
@@ -339,6 +386,272 @@ def upload_file(
         upload_duration
     )
 
+# ----------------------------------------------------------
+# Creates retry metadata alongside a generated file.
+#
+# Metadata is used by the spool processor to determine
+# when the next upload attempt should occur.
+# ----------------------------------------------------------
+
+def create_retry_metadata(
+    metadata_path: Path
+) -> None:
+
+    metadata = {
+    "retry_count": 0,
+
+    "created_at": datetime.now(
+        timezone.utc
+    ).isoformat(),
+
+    "next_attempt": datetime.now(
+        timezone.utc
+    ).isoformat()
+    }
+
+    metadata_path.write_text(
+        json.dumps(
+            metadata,
+            indent=2
+        )
+    )
+
+# ----------------------------------------------------------
+# Calculates exponential retry delay.
+#
+# Examples:
+#
+# retry 0 = 30 seconds
+# retry 1 = 60 seconds
+# retry 2 = 120 seconds
+# retry 3 = 240 seconds
+# ----------------------------------------------------------
+
+def calculate_backoff_seconds(
+    retry_count: int
+) -> int:
+
+    RETRY_BASE_DELAY_SECONDS = int(
+        os.getenv(
+            "RETRY_BASE_DELAY_SECONDS",
+            "30"
+        )
+    )
+
+    MAX_RETRY_DELAY_SECONDS = int(
+        os.getenv(
+            "MAX_RETRY_DELAY_SECONDS",
+            "900"
+        )
+    )
+
+    return min(
+    RETRY_BASE_DELAY_SECONDS *
+    (2 ** retry_count),
+
+    MAX_RETRY_DELAY_SECONDS
+)
+
+
+# ----------------------------------------------------------
+# Adds randomisation to retry timing.
+#
+# Prevents retry storms and thundering herd effects.
+# ----------------------------------------------------------
+
+def calculate_retry_delay(
+    retry_count: int
+) -> int:
+
+    base_delay = calculate_backoff_seconds(
+        retry_count
+    )
+
+    jitter = random.randint(
+        0,
+        base_delay // 2
+    )
+
+    return base_delay + jitter
+
+
+# ----------------------------------------------------------
+# Determines whether a file is eligible
+# for another upload attempt.
+# ----------------------------------------------------------
+
+def should_retry(
+    metadata_path: Path
+) -> bool:
+
+    metadata = json.loads(
+        metadata_path.read_text()
+    )
+
+    next_attempt = datetime.fromisoformat(
+        metadata["next_attempt"]
+    )
+
+    return (
+        datetime.now(timezone.utc)
+        >= next_attempt
+    )
+
+# ----------------------------------------------------------
+# Upload retry handler
+# ----------------------------------------------------------
+def update_retry_metadata(
+    metadata_path: Path
+) -> None:
+
+    metadata = json.loads(
+        metadata_path.read_text()
+    )
+
+    metadata["retry_count"] += 1
+
+    upload_retries_total.inc()
+
+    retry_delay = calculate_retry_delay(
+        metadata["retry_count"]
+    )
+
+    metadata["next_attempt"] = (
+        datetime.now(
+            timezone.utc
+        ) +
+        timedelta(
+            seconds=retry_delay
+        )
+    ).isoformat()
+
+    metadata_path.write_text(
+        json.dumps(
+            metadata,
+            indent=2
+        )
+    )
+
+    # Just initial logging for now
+    # Future will inclide a DLQ
+    if metadata["retry_count"] >= 10:
+
+        logger.error(
+            "Retry threshold exceeded | file=%s",
+            metadata_path
+        )
+
+
+# ----------------------------------------------------------
+# Background spool processor.
+#
+# Scans all files within the PVC-backed spool
+# directory and uploads any retry-eligible files.
+#
+# Successful uploads remove both:
+#
+# - recording file
+# - retry metadata file
+#
+# Failed uploads remain on disk and receive
+# updated retry metadata.
+# ----------------------------------------------------------
+
+def process_spool() -> None:
+
+    pending_count = 0
+
+    oldest_file_age = 0
+
+    for file_path in OUTPUT_DIR.rglob("*.json"):
+
+        if file_path.name.endswith(
+            ".metadata.json"
+        ):
+            continue
+
+        metadata_path = file_path.with_suffix(
+            ".metadata.json"
+        )
+
+        if not metadata_path.exists():
+            continue
+
+        pending_count += 1
+
+        file_age = (
+            time.time()
+            - file_path.stat().st_mtime
+        )
+
+        oldest_file_age = max(
+            oldest_file_age,
+            file_age
+        )
+
+        if not should_retry(
+            metadata_path
+        ):
+            continue
+
+        station = file_path.parent.name
+
+        logger.info(
+            "Processing spool file | station=%s file=%s",
+            station,
+            file_path
+        )
+
+        try:
+
+            upload_file(
+                file_path,
+                station
+            )
+
+            s3_upload_success_total.labels(
+                station=station
+            ).inc()
+
+            latest_successful_upload_timestamp.labels(
+                station=station
+            ).set(
+                datetime.now(UTC).timestamp()
+            )
+
+            file_path.unlink()
+
+            metadata_path.unlink()
+
+            logger.info(
+                "Spool upload successful | station=%s file=%s",
+                station,
+                file_path
+            )
+
+        except Exception as error:
+
+            s3_upload_failure_total.labels(
+                station=station
+            ).inc()
+
+            update_retry_metadata(
+                metadata_path
+            )
+
+            logger.warning(
+                "Spool upload failed | station=%s file=%s error=%s",
+                station,
+                file_path,
+                str(error)
+            )
+    spool_files_pending.set(
+        pending_count
+    )
+
+    spool_oldest_file_age_seconds.set(
+        oldest_file_age
+    )
 
 # ------------------------------------------------------------------
 # STARTUP
@@ -364,7 +677,10 @@ logger.info("Output Directory: %s", OUTPUT_DIR.absolute())
 logger.info("Metrics Endpoint: http://0.0.0.0:8000/metrics")
 logger.info("Liveness Endpoint: http://0.0.0.0:8000/health/live")
 logger.info("Readiness Endpoint: http://0.0.0.0:8000/health/ready")
-logger.info("Generation Interval: 60 seconds")
+logger.info(
+    "Generation Interval: %s seconds",
+    GENERATION_INTERVAL_SECONDS
+)
 logger.info("===================================================")
 
 # ------------------------------------------------------------------
@@ -480,6 +796,14 @@ while True:
                 file
             )
 
+        metadata_file = (
+            filename.with_suffix(".metadata.json")
+        )
+
+        create_retry_metadata(
+            metadata_file
+        )
+
         recordings_generated_total.labels(
             station=station_id
         ).inc()
@@ -523,78 +847,29 @@ while True:
             )
 
             continue
-        
 
-        try:
+        logger.info(
+            "Recording queued | station=%s file=%s",
+            station_id,
+            filename
+        )
 
-            upload_file(
-                filename,
-                station_id
-            )
-
-            s3_upload_success_total.labels(
-                station=station_id
-            ).inc()
-
-            upload_timestamp = datetime.now(UTC).timestamp()
-
-            latest_successful_upload_timestamp.labels(
-                station=station_id
-            ).set(
-                upload_timestamp
-            )
-
-            logger.info(
-                "Upload timestamp metric updated | station=%s timestamp=%s",
-                station_id,
-                upload_timestamp
-            )
-
-
-            # ------------------------------------------------------
-            # Local files are removed only after a successful
-            # upload to S3.
-            #
-            # This behaviour was validated during IRSA fault
-            # testing where failed uploads remained available
-            # inside the pod filesystem.
-            #
-            # Future production architecture should replace
-            # pod-local storage with durable storage such as:
-            #
-            # - Amazon EFS
-            # - Persistent Volumes
-            #
-            # to ensure failed uploads survive pod replacement.
-            # ------------------------------------------------------
-
-            filename.unlink()
-
-            logger.info(
-                "Local file deleted | station=%s file=%s",
-                station_id,
-                filename
-            )
-
-        except Exception as error:
-
-            s3_upload_failure_total.labels(
-                station=station_id
-            ).inc()
-
-            logger.exception(
-                (
-                    "Upload failed | "
-                    "station_id=%s "
-                    "station_name=%s "
-                    "file=%s "
-                    "error=%s"
-                ),
-                station_id,
-                station_name,
-                filename,
-                str(error)
-            )
+        # ------------------------------------------------------
+        # Local files are removed only after a successful
+        # upload to S3.
+        #
+        # This behaviour was validated during IRSA fault
+        # testing where failed uploads remained available
+        # inside the pod filesystem.
+        #
+        # Future production architecture should replace
+        # pod-local storage with durable storage such as:
+        #
+        # - Amazon EFS
+        # - Persistent Volumes
+        #
+        # to ensure failed uploads survive pod replacement.
+        # ------------------------------------------------------
 
     cycle_duration = round(
         time.time() - cycle_start,
@@ -622,7 +897,15 @@ while True:
     )
 
     logger.info(
+    "Running spool processor"
+    )
+
+    process_spool()
+
+    logger.info(
         "Sleeping before next cycle | sleep_seconds=60"
     )
 
-    time.sleep(60)
+    time.sleep(
+    GENERATION_INTERVAL_SECONDS
+)
