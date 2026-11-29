@@ -65,7 +65,7 @@ Future roadmap items include live radio stream ingestion and production-grade me
 | Containerized Python synthetic generator           | ✅ Implemented |
 | Kubernetes deployment and IRSA workload identity   | ✅ Implemented |
 | Synthetic data uploaded to Amazon S3               | ✅ Implemented |
-| Configuration-driven station onboarding            | ✅ Implemented |
+|Configuration-driven station onboarding (image rebuild required)           | ✅ Implemented |
 | Terraform validation in GitHub Actions             | ✅ Implemented |
 | Docker build validation in GitHub Actions          | ✅ Implemented |
 | Prometheus application metrics                     | ✅ Implemented |
@@ -89,6 +89,7 @@ Future roadmap items include live radio stream ingestion and production-grade me
 | Spool health dashboards                            | ✅ Implemented |
 | Recording freshness SLA monitoring                 | ✅ Implemented |
 | Cluster health dashboards                          | ✅ Implemented |
+| Multi-node EKS cluster validation                  | ✅ Implemented |
 | Dedicated recording-gap detection service          | Planned        |
 | Real radio stream recording                        | Planned        |
 
@@ -110,10 +111,12 @@ GitHub Actions
               │
               ▼
        AWS Infrastructure
-       ├── Amazon VPC
-       ├── Amazon EKS
-       ├── Amazon ECR
-       └── Amazon S3
+        ├── Amazon VPC
+        ├── Amazon EKS
+        │    ├── Worker Node A
+        │    └── Worker Node B
+        ├── Amazon ECR
+        └── Amazon S3
               │
               ▼
       Kubernetes Workloads
@@ -311,6 +314,8 @@ The platform has been validated against the following operational scenarios:
 - Backlog recovery validation
 - Recovery metrics validation
 - Spool monitoring validation
+- Persistent volume survival across pod replacement
+- Multi-node cluster scheduling validation
 
 This validation demonstrates that the platform can be recreated, monitored, operated, and fault-tested using documented procedures.
 
@@ -944,8 +949,8 @@ Always verify:
 | v0.5.7  | Prometheus alerting and operational validation                              |
 | v0.6.2  | Recording freshness monitoring and business-health dashboards               |
 | v0.6.3  | Recording gap detection and alert lifecycle validation                      |
-| v0.7.0  | Persistent upload spool, retry workflows and recovery observability         |
-| v0.7.1  | SRE-focused business-health, recovery-health and cluster-health dashboards  |
+| v0.7.0  | Persistent storage, recovery workflows and runtime configuration            |
+| v0.7.1  | Cluster-health dashboards and multi-node operational validation             |
 
 ---
 
