@@ -62,8 +62,7 @@ spec:
         # Explicit runtime group.
         runAsGroup: 1000
 
-
-        # k8 mechanism for making pvc writable to non-root containers
+        # Allows mounted PVCs to be writable by non-root containers.
         fsGroup: 1000
 
       # --------------------------------------------------
@@ -78,6 +77,7 @@ spec:
       # - Rolling deployments
       # - Crash recovery
       # --------------------------------------------------
+
       volumes:
 
         - name: generator-storage
@@ -95,11 +95,29 @@ spec:
           # Always pull latest image for tag.
           imagePullPolicy: Always
 
+          # ------------------------------------------------
           # Application configuration.
+          # ------------------------------------------------
+
           env:
 
             - name: S3_BUCKET_NAME
               value: "jsp-radio-recordings-bucket-2026-demo"
+
+            - name: OUTPUT_DIR
+              value: "/data/output"
+
+            - name: GENERATION_INTERVAL_SECONDS
+              value: "60"
+
+            - name: RETRY_BASE_DELAY_SECONDS
+              value: "30"
+
+            - name: MAX_RETRY_DELAY_SECONDS
+              value: "900"
+
+            - name: LOG_LEVEL
+              value: "INFO"
 
           ports:
 
@@ -116,24 +134,26 @@ spec:
           #
           # rather than container-local storage.
           # ------------------------------------------------
+
           volumeMounts:
 
             - name: generator-storage
               mountPath: /data
 
           # Startup probe.
+
           startupProbe:
 
             httpGet:
               path: /health/live
               port: 8000
 
-            # Allow:
             # 30 × 5 seconds = 150 seconds startup time
             failureThreshold: 30
             periodSeconds: 5
 
           # Liveness probe.
+
           livenessProbe:
 
             httpGet:
@@ -146,6 +166,7 @@ spec:
             failureThreshold: 3
 
           # Readiness probe.
+
           readinessProbe:
 
             httpGet:
@@ -158,6 +179,7 @@ spec:
             failureThreshold: 3
 
           # Resource governance.
+
           resources:
 
             requests:
@@ -167,19 +189,3 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
-
-      env:
-      - name: OUTPUT_DIR
-        value: /data/output
-
-      - name: GENERATION_INTERVAL_SECONDS
-        value: "60"
-
-      - name: RETRY_BASE_DELAY_SECONDS
-        value: "30"
-
-      - name: MAX_RETRY_DELAY_SECONDS
-        value: "900"
-
-      - name: LOG_LEVEL
-      value: INFO
