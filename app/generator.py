@@ -58,24 +58,13 @@ GENERATION_INTERVAL_SECONDS = int(
 # TESTING CONFIGURATION
 # ------------------------------------------------------------------
 
-# Temporary fault injection used when validating
-# RecordingGapDetected alerting.
+# Temporary fault injection used for testing
+# Configured in deployment.yaml via environment variable
 #
-# Set to:
-#
-# None
-#
-# for normal operation.
-#
-# Example:
-#
-# "station-004"
-#
-# to simulate a station that has stopped
-# generating new recordings.
-#
-# FAULT_INJECTION_STATION = "station-004"
-FAULT_INJECTION_STATION = None
+
+FAULT_INJECTION_STATION = os.getenv(
+    "FAULT_INJECTION_STATION"
+)
 
 LOG_LEVEL = os.getenv(
     "LOG_LEVEL",
