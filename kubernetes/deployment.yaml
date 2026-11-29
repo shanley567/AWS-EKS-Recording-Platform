@@ -123,6 +123,9 @@ spec:
             - name: LOG_LEVEL
               value: "INFO"
 
+            - name: FAULT_INJECTION_STATION
+              value: ""
+
           ports:
 
             # Metrics and health endpoints.
