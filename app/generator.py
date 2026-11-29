@@ -77,8 +77,16 @@ GENERATION_INTERVAL_SECONDS = int(
 # FAULT_INJECTION_STATION = "station-004"
 FAULT_INJECTION_STATION = None
 
+LOG_LEVEL = os.getenv(
+    "LOG_LEVEL",
+    "INFO"
+).upper()
+
 logging.basicConfig(
-    level=logging.INFO,
+    level=getattr(
+        logging,
+        LOG_LEVEL
+    ),
     format="%(asctime)s %(levelname)-8s %(message)s"
 )
 
@@ -436,7 +444,7 @@ def calculate_backoff_seconds(
             "900"
         )
     )
-    
+
     return min(
     RETRY_BASE_DELAY_SECONDS *
     (2 ** retry_count),
