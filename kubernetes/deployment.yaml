@@ -85,6 +85,10 @@ spec:
           persistentVolumeClaim:
             claimName: generator-storage
 
+        - name: station-config
+          configMap:
+            name: station-config
+
       containers:
 
         - name: synthetic-generator
@@ -139,6 +143,10 @@ spec:
 
             - name: generator-storage
               mountPath: /data
+
+            - name: station-config
+              mountPath: /app/stations.yaml
+              subPath: stations.yaml
 
           # Startup probe.
 
