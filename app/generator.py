@@ -47,6 +47,13 @@ OUTPUT_DIR.mkdir(
     exist_ok=True
 )
 
+GENERATION_INTERVAL_SECONDS = int(
+    os.getenv(
+        "GENERATION_INTERVAL_SECONDS",
+        "60"
+    )
+)
+
 # ------------------------------------------------------------------
 # TESTING CONFIGURATION
 # ------------------------------------------------------------------
@@ -872,4 +879,6 @@ while True:
         "Sleeping before next cycle | sleep_seconds=60"
     )
 
-    time.sleep(60)
+    time.sleep(
+    GENERATION_INTERVAL_SECONDS
+)
