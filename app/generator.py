@@ -653,7 +653,10 @@ logger.info("Output Directory: %s", OUTPUT_DIR.absolute())
 logger.info("Metrics Endpoint: http://0.0.0.0:8000/metrics")
 logger.info("Liveness Endpoint: http://0.0.0.0:8000/health/live")
 logger.info("Readiness Endpoint: http://0.0.0.0:8000/health/ready")
-logger.info("Generation Interval: 60 seconds")
+logger.info(
+    "Generation Interval: %s seconds",
+    GENERATION_INTERVAL_SECONDS
+)
 logger.info("===================================================")
 
 # ------------------------------------------------------------------

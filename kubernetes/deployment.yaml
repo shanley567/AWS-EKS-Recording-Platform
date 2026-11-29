@@ -171,3 +171,6 @@ spec:
       env:
       - name: OUTPUT_DIR
         value: /data/output
+
+      - name: GENERATION_INTERVAL_SECONDS
+        value: "60"
