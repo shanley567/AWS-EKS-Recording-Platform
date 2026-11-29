@@ -167,3 +167,7 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
+
+      env:
+      - name: OUTPUT_DIR
+        value: /data/output
