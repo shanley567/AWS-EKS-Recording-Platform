@@ -180,3 +180,6 @@ spec:
 
       - name: MAX_RETRY_DELAY_SECONDS
         value: "900"
+
+      - name: LOG_LEVEL
+      value: INFO
