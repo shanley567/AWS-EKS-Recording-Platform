@@ -338,8 +338,26 @@ jobs:
             -p 8000:8000 \
             synthetic-generator:test
 
-          - name: Wait For Startup
-            run: sleep 15
+      - name: Wait For Health Endpoint
+        run: |
+          for i in {1..30}; do
+
+            if curl -f \
+              http://localhost:8000/health/live
+            then
+              exit 0
+            fi
+
+            sleep 1
+
+          done
+
+          echo "Container failed health check"
+
+          docker ps -a
+          docker logs synthetic-generator
+
+          exit 1
 
       - name: Check Container Status
         run: |
