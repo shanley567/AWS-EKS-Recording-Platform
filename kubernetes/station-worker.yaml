@@ -1,0 +1,152 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: station-001-worker
+  namespace: radio-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: station-worker
+      station-id: station-001
+
+  template:
+
+    metadata:
+      labels:
+        app: station-worker
+        station-id: station-001
+
+    spec:
+
+      serviceAccountName: synthetic-generator
+
+      containers:
+
+        - name: station-worker
+
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+
+          env:
+
+            - name: STATION_ID
+              value: station-001
+
+---
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: station-002-worker
+  namespace: radio-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: station-worker
+      station-id: station-002
+
+  template:
+
+    metadata:
+      labels:
+        app: station-worker
+        station-id: station-002
+
+    spec:
+
+      serviceAccountName: synthetic-generator
+
+      containers:
+
+        - name: station-worker
+
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+
+          env:
+
+            - name: STATION_ID
+              value: station-002
+
+---
+
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: station-003-worker
+  namespace: radio-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: station-worker
+      station-id: station-003
+
+  template:
+
+    metadata:
+      labels:
+        app: station-worker
+        station-id: station-003
+
+    spec:
+
+      serviceAccountName: synthetic-generator
+
+      containers:
+
+        - name: station-worker
+
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+
+          env:
+
+            - name: STATION_ID
+              value: station-003
+
+---
+
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: station-004-worker
+  namespace: radio-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: station-worker
+      station-id: station-004
+
+  template:
+
+    metadata:
+      labels:
+        app: station-worker
+        station-id: station-004
+
+    spec:
+
+      serviceAccountName: synthetic-generator
+
+      containers:
+
+        - name: station-worker
+
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+
+          env:
+
+            - name: STATION_ID
+              value: station-004

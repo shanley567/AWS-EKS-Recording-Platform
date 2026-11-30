@@ -60,6 +60,8 @@ GENERATION_INTERVAL_SECONDS = int(
     )
 )
 
+STATION_ID = os.getenv("STATION_ID")
+
 # ------------------------------------------------------------------
 # TESTING CONFIGURATION
 # ------------------------------------------------------------------
@@ -192,6 +194,13 @@ def load_stations() -> list[dict]:
 
 STATIONS = load_stations()
 
+if STATION_ID:
+    STATIONS = [
+        station
+        for station in STATIONS
+        if station["id"] == STATION_ID
+    ]
+
 # ------------------------------------------------------------------
 # AWS CLIENTS
 # ------------------------------------------------------------------
@@ -262,6 +271,17 @@ logger.info(
     "Worker Mode | station_id=%s",
     STATION_ID or "ALL"
 )
+
+logger.info(
+    "Raw STATION_ID env: %s",
+    repr(STATION_ID)
+)
+
+logger.info(
+    "Stations Remaining After Filtering: %s",
+    len(STATIONS)
+)
+
 
 # ----------------------------------------------------------
 # Initialise upload timestamp metrics.
