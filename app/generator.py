@@ -282,6 +282,30 @@ logger.info(
     len(STATIONS)
 )
 
+lease_acquisition_success_total = Counter(
+    "lease_acquisition_success_total",
+    "Successful station Lease acquisitions",
+    ["station"],
+)
+
+lease_acquisition_failure_total = Counter(
+    "lease_acquisition_failure_total",
+    "Failed station Lease acquisition attempts",
+    ["station"],
+)
+
+lease_renewal_total = Counter(
+    "lease_renewal_total",
+    "Successful station Lease renewals",
+    ["station"],
+)
+
+# The holder label makes the current owner visible in Prometheus.
+lease_owner = Gauge(
+    "lease_owner",
+    "Whether this worker currently owns the station Lease",
+    ["station", "holder"],
+)
 
 # ----------------------------------------------------------
 # Initialise upload timestamp metrics.
