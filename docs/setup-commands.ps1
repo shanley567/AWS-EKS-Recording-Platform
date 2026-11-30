@@ -9,6 +9,27 @@ function Write-Step {
     Write-Host "========================================================" -ForegroundColor Cyan
 }
 
+function Write-Success {
+    param([string]$Message)
+
+    Write-Host ""
+    Write-Host "[PASS] $Message" -ForegroundColor Green
+}
+
+function Write-Warning {
+    param([string]$Message)
+
+    Write-Host ""
+    Write-Host "[WARN] $Message" -ForegroundColor Yellow
+}
+
+function Write-Failure {
+    param([string]$Message)
+
+    Write-Host ""
+    Write-Host "[FAIL] $Message" -ForegroundColor Red
+}
+
 #------------------------------------------------------------
 # Terraform
 #------------------------------------------------------------
