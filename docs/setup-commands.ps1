@@ -173,6 +173,19 @@ kubectl exec `
     -- sh -c "env | grep OUTPUT_DIR"
 
 Write-Host ""
+Write-Host "Station Configuration" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- sh -c "env | grep STATIONS"
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- cat /app/stations.yaml | head -20
+
+Write-Host ""
 Write-Host "Persistent Volume Root" -ForegroundColor Yellow
 
 kubectl exec `
