@@ -163,10 +163,14 @@ Write-Step "Deploy Application"
 
 kubectl apply -f kubernetes/deployment.yaml
 
-kubectl rollout status `
-    deployment/synthetic-generator `
-    -n radio-platform `
-    --timeout=300s
+Invoke-CommandCheck {
+
+    kubectl rollout status `
+        deployment/synthetic-generator `
+        -n radio-platform `
+        --timeout=45s
+
+} "Application rollout failed"
 
 kubectl get pods `
     -n radio-platform `
