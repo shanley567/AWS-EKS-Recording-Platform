@@ -58,7 +58,7 @@ docker login `
 Write-Step "Push Container"
 
 docker push `
-    548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.2
+    548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
 
 aws ecr describe-images `
     --repository-name synthetic-generator |
@@ -123,7 +123,7 @@ kubectl get configmap `
 
 Write-Step "Deploy Application"
 
-kubectl apply -f kubernetes/deployment.yaml
+kubectl apply -f kubernetes/station-worker.yaml
 
 kubectl rollout status `
     deployment/synthetic-generator `
