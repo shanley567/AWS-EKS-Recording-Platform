@@ -207,7 +207,7 @@ kubectl exec `
 kubectl exec `
     -n radio-platform `
     $PodName `
-    -- cat /app/stations.yaml | head -20
+    -- sh -c "head -20 /app/stations.yaml"
 
 Write-Host ""
 Write-Host "Persistent Volume Root" -ForegroundColor Yellow
