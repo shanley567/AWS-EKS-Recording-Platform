@@ -714,10 +714,6 @@ def process_spool() -> None:
 # STARTUP
 # ------------------------------------------------------------------
 
-Thread(
-    target=start_web_server,
-    daemon=True
-).start()
 
 logger.info("===================================================")
 logger.info("Synthetic Generator Starting")
