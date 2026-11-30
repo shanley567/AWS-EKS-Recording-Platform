@@ -783,6 +783,35 @@ if not lease_ready:
 # ------------------------------------------------------------------
 # MAIN PROCESSING LOOP
 # ------------------------------------------------------------------
+def renew_lease_loop():
+    global lease_ready
+
+    while not lease_lost.wait(30):
+        try:
+            if not lease_manager.renew():
+                logger.error("Lease ownership lost | station=%s", STATION_ID)
+                lease_ready = False
+                lease_lost.set()
+                lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
+                return
+
+            lease_renewal_total.labels(station=STATION_ID).inc()
+            logger.info("Lease renewed | station=%s", STATION_ID)
+
+        except Exception:
+            # Stop work if ownership cannot be confirmed.
+            logger.exception("Lease renewal failed | station=%s", STATION_ID)
+            lease_ready = False
+            lease_lost.set()
+            lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
+            return
+
+
+Thread(target=renew_lease_loop, daemon=True).start()
+
+# ------------------------------------------------------------------
+# MAIN PROCESSING LOOP
+# ------------------------------------------------------------------
 
 while True:
 
