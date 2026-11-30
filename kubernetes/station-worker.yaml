@@ -42,6 +42,11 @@ spec:
             - name: STATION_ID
               value: station-001
 
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
             - name: STATIONS_CONFIG_PATH
               value: /app/stations.yaml
 
@@ -152,6 +157,11 @@ spec:
 
             - name: STATION_ID
               value: station-002
+
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
 
             - name: STATIONS_CONFIG_PATH
               value: /app/stations.yaml
@@ -264,6 +274,11 @@ spec:
             - name: STATION_ID
               value: station-003
 
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
             - name: STATIONS_CONFIG_PATH
               value: /app/stations.yaml
 
@@ -374,6 +389,11 @@ spec:
 
             - name: STATION_ID
               value: station-004
+
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
 
             - name: STATIONS_CONFIG_PATH
               value: /app/stations.yaml
