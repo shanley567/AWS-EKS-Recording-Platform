@@ -106,6 +106,18 @@ kubectl wait `
     --timeout=60s
 
 #------------------------------------------------------------
+# Station Configuration
+#------------------------------------------------------------
+
+Write-Step "Deploy Station Configuration"
+
+kubectl apply `
+    -f kubernetes/stations-configmap.yaml
+
+kubectl get configmap `
+    station-config `
+    -n radio-platform
+#------------------------------------------------------------
 # Application Deployment
 #------------------------------------------------------------
 
