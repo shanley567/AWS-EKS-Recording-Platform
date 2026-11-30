@@ -130,6 +130,13 @@ kubectl get svc `
     -n radio-platform `
     --show-labels
 
+Write-Step "Validate Configuration Externalisation"
+
+kubectl logs `
+    deployment/synthetic-generator `
+    -n radio-platform `
+    --tail=50
+
 #------------------------------------------------------------
 # Application Logs
 #------------------------------------------------------------
