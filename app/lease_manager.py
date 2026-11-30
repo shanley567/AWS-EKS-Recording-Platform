@@ -29,12 +29,16 @@ class LeaseManager:
         self.holder_identity = holder_identity
         self.namespace = "radio-platform"
 
-        # In a pod, use the service-account token and mounted CA.
-        config.load_incluster_config()
+        try:
+            config.load_incluster_config()
+        except config.ConfigException:
+            # Supports local development with the current kubeconfig context.
+            config.load_kube_config()
+
         self.api = client.CoordinationV1Api()
 
     def acquire(self) -> bool:
-        """Create the Lease, or take it over if it has expired."""
+        """Create a Lease, or take it over after its current holder expires."""
         now = datetime.now(timezone.utc)
 
         new_lease = client.V1Lease(
@@ -59,13 +63,13 @@ class LeaseManager:
             return True
         except ApiException as error:
             if error.status != 409:
-                raise  # Not an "already exists" response.
-            # Another worker created the Lease first; inspect it below.
+                raise
 
         current = self.api.read_namespaced_lease(
             name=self.station_id,
             namespace=self.namespace,
         )
+
         spec = current.spec
         current_holder = spec.holder_identity or ""
         current_renew_time = _utc_datetime(spec.renew_time)
@@ -80,7 +84,6 @@ class LeaseManager:
         if current_holder != self.holder_identity and not is_expired:
             return False
 
-        # The API's resourceVersion makes this a compare-and-swap update.
         transitions = spec.lease_transitions or 0
         if current_holder and current_holder != self.holder_identity:
             transitions += 1
@@ -102,17 +105,21 @@ class LeaseManager:
             return True
         except ApiException as error:
             if error.status == 409:
-                return False  # Another worker won the update race.
+                # A concurrent worker updated the Lease first.
+                return False
             raise
 
     def renew(self) -> bool:
-        """Extend the Lease only if this worker still owns it."""
+        """Extend the Lease only if this worker is still its holder."""
         current = self.api.read_namespaced_lease(
             name=self.station_id,
             namespace=self.namespace,
         )
 
-        if current.spec.holder_identity != self.holder_identity:
+        if (
+            current.spec is None
+            or current.spec.holder_identity != self.holder_identity
+        ):
             return False
 
         current.spec.renew_time = datetime.now(timezone.utc)
@@ -137,7 +144,10 @@ class LeaseManager:
             namespace=self.namespace,
         )
 
-        if current.spec.holder_identity != self.holder_identity:
+        if (
+            current.spec is None
+            or current.spec.holder_identity != self.holder_identity
+        ):
             return False
 
         current.spec.holder_identity = ""
