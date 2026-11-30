@@ -1,16 +1,12 @@
-import os
 import json
 import logging
+import os
 import random
+import socket
 import time
-from datetime import (
-    UTC,
-    datetime,
-    timedelta,
-    timezone
-)
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 import boto3
 import yaml
@@ -18,20 +14,21 @@ from flask import Flask, Response
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     Counter,
+    Gauge,
     Histogram,
     generate_latest,
-    Gauge
 )
-from threading import Event, Thread
 
 from lease_manager import LeaseManager
+
+
 # ------------------------------------------------------------------
-# CONFIGURATION
+# Configuration
 # ------------------------------------------------------------------
 
 BUCKET_NAME = os.getenv(
     "S3_BUCKET_NAME",
-    "jsp-radio-recordings-bucket-2026-demo"
+    "jsp-radio-recordings-bucket-2026-demo",
 )
 
 APP_DIR = Path(__file__).parent
@@ -39,256 +36,177 @@ APP_DIR = Path(__file__).parent
 STATIONS_FILE = Path(
     os.getenv(
         "STATIONS_CONFIG_PATH",
-        APP_DIR / "stations.local.yaml"
+        APP_DIR / "stations.local.yaml",
     )
 )
 
-OUTPUT_DIR = Path(
-    os.getenv(
-        "OUTPUT_DIR",
-        "/app/output"
-    )
-)
-
-OUTPUT_DIR.mkdir(
-    parents=True,
-    exist_ok=True
-)
+OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/app/output"))
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 GENERATION_INTERVAL_SECONDS = int(
-    os.getenv(
-        "GENERATION_INTERVAL_SECONDS",
-        "60"
-    )
+    os.getenv("GENERATION_INTERVAL_SECONDS", "60")
 )
 
 STATION_ID = os.getenv("STATION_ID")
 
-# Set to "true" in station worker pods. Set to "false" for local
-# runs that should retain the existing all-stations behavior.
+# Kubernetes workers should set this to "true".
+# Local development defaults to the existing all-stations mode.
 LEASES_ENABLED = os.getenv("LEASES_ENABLED", "false").lower() == "true"
+
+POD_NAME = os.getenv("POD_NAME", socket.gethostname())
+HOLDER_IDENTITY = (
+    f"{STATION_ID}-worker-{POD_NAME}"
+    if STATION_ID
+    else None
+)
 
 lease_lost = Event()
 lease_ready = not LEASES_ENABLED
 
-# ------------------------------------------------------------------
-# TESTING CONFIGURATION
-# ------------------------------------------------------------------
+FAULT_INJECTION_STATION = os.getenv("FAULT_INJECTION_STATION")
 
-# Temporary fault injection used for testing
-# Configured in deployment.yaml via environment variable
-#
-
-FAULT_INJECTION_STATION = os.getenv(
-    "FAULT_INJECTION_STATION"
-)
-
-LOG_LEVEL = os.getenv(
-    "LOG_LEVEL",
-    "INFO"
-).upper()
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
 logging.basicConfig(
-    level=getattr(
-        logging,
-        LOG_LEVEL
-    ),
-    format="%(asctime)s %(levelname)-8s %(message)s"
+    level=getattr(logging, LOG_LEVEL, logging.INFO),
+    format="%(asctime)s %(levelname)-8s %(message)s",
 )
 
 logger = logging.getLogger(__name__)
 
-# ------------------------------------------------------------------
-# STATION CONFIG LOADING
-# ------------------------------------------------------------------
 
+# ------------------------------------------------------------------
+# Station configuration
+# ------------------------------------------------------------------
 
 def load_stations() -> list[dict]:
-    """
-    Load station configuration from YAML.
-
-    Expected format:
-
-    stations:
-
-      - id: station-001
-        name: BBC Radio 1
-        stream_url: https://example.com/radio1
-        country: UK
-        genre: Music
-        enabled: true
-        segment_duration_seconds: 60
-
-    Stations are represented as configuration
-    objects rather than simple strings.
-
-    This enables future capabilities such as:
-
-    - Real radio stream recording
-    - Recording gap detection
-    - Per-station monitoring
-    - Station registry migration
-    - Station-specific alerting
-    - Controller-based recorder deployment
-    """
-
+    """Load and validate station configuration from YAML."""
     if not STATIONS_FILE.exists():
         raise FileNotFoundError(
             f"Station configuration file not found: {STATIONS_FILE}"
         )
 
-    with open(
-        STATIONS_FILE,
-        "r",
-        encoding="utf-8"
-    ) as file:
-
+    with STATIONS_FILE.open("r", encoding="utf-8") as file:
         config = yaml.safe_load(file)
 
     if not config:
-        raise ValueError(
-            "stations.yaml is empty"
-        )
+        raise ValueError("stations.yaml is empty")
 
     stations = config.get("stations", [])
+    if not stations:
+        raise ValueError("No stations configured in stations.yaml")
 
-    if len(stations) == 0:
-        raise ValueError(
-            "No stations configured in stations.yaml"
-        )
+    required_fields = [
+        "id",
+        "name",
+        "stream_url",
+        "country",
+        "genre",
+        "enabled",
+        "segment_duration_seconds",
+    ]
 
     validated_stations = []
 
     for station in stations:
-
-        # Ensure every station provides the minimum
-        # metadata required by the platform.
-        #
-        # These fields are intentionally validated
-        # here so that bad configuration causes the
-        # application to fail fast during startup.
-        required_fields = [
-            "id",
-            "name",
-            "stream_url",
-            "country",
-            "genre",
-            "enabled",
-            "segment_duration_seconds"
-        ]
-
         missing_fields = [
-            field
-            for field in required_fields
-            if field not in station
+            field for field in required_fields if field not in station
         ]
 
         if missing_fields:
             raise ValueError(
-                f"Station "
-                f"'{station.get('id', 'unknown')}' "
-                f"is missing required fields: "
-                f"{', '.join(missing_fields)}"
+                f"Station '{station.get('id', 'unknown')}' "
+                f"is missing required fields: {', '.join(missing_fields)}"
             )
 
         validated_stations.append(station)
 
-    # Sort stations by id to ensure deterministic
-    # processing order across restarts and deployments.
-    return sorted(
-        validated_stations,
-        key=lambda station: station["id"]
-    )
+    return sorted(validated_stations, key=lambda station: station["id"])
 
 
 STATIONS = load_stations()
 
 if STATION_ID:
     STATIONS = [
-        station
-        for station in STATIONS
-        if station["id"] == STATION_ID
+        station for station in STATIONS if station["id"] == STATION_ID
     ]
 
+    if not STATIONS:
+        raise ValueError(
+            f"STATION_ID={STATION_ID!r} does not match a configured station"
+        )
+
+if LEASES_ENABLED and not STATION_ID:
+    raise RuntimeError(
+        "STATION_ID is required when LEASES_ENABLED=true"
+    )
+
+
 # ------------------------------------------------------------------
-# AWS CLIENTS
+# AWS client
 # ------------------------------------------------------------------
 
 s3 = boto3.client("s3")
 
+
 # ------------------------------------------------------------------
-# PROMETHEUS METRICS
+# Prometheus metrics
 # ------------------------------------------------------------------
 
 recordings_generated_total = Counter(
     "recordings_generated_total",
     "Total recordings generated",
-    ["station"]
+    ["station"],
 )
 
 s3_upload_success_total = Counter(
     "s3_upload_success_total",
     "Total successful S3 uploads",
-    ["station"]
+    ["station"],
 )
 
 s3_upload_failure_total = Counter(
     "s3_upload_failure_total",
     "Total failed S3 uploads",
-    ["station"]
+    ["station"],
 )
 
 upload_duration_seconds = Histogram(
     "upload_duration_seconds",
     "Time spent uploading files to S3",
-    ["station"]
+    ["station"],
 )
 
 generation_cycle_duration_seconds = Histogram(
     "generation_cycle_duration_seconds",
-    "Time taken to complete a generation cycle"
+    "Time taken to complete a generation cycle",
 )
 
 latest_recording_timestamp = Gauge(
     "latest_recording_timestamp",
     "Unix timestamp of latest generated recording",
-    ["station"]
+    ["station"],
 )
 
 latest_successful_upload_timestamp = Gauge(
     "latest_successful_upload_timestamp",
     "Unix timestamp of latest successful S3 upload",
-    ["station"]
+    ["station"],
 )
 
 spool_files_pending = Gauge(
     "spool_files_pending",
-    "Files waiting for upload"
+    "Files waiting for upload",
 )
 
 upload_retries_total = Counter(
     "upload_retries_total",
-    "Total upload retries"
+    "Total upload retries",
 )
 
 spool_oldest_file_age_seconds = Gauge(
     "spool_oldest_file_age_seconds",
-    "Age of oldest file in spool"
-)
-
-logger.info(
-    "Worker Mode | station_id=%s",
-    STATION_ID or "ALL"
-)
-
-logger.info(
-    "Raw STATION_ID env: %s",
-    repr(STATION_ID)
-)
-
-logger.info(
-    "Stations Remaining After Filtering: %s",
-    len(STATIONS)
+    "Age of oldest file in spool",
 )
 
 lease_acquisition_success_total = Counter(
@@ -309,31 +227,25 @@ lease_renewal_total = Counter(
     ["station"],
 )
 
-# The holder label makes the current owner visible in Prometheus.
 lease_owner = Gauge(
     "lease_owner",
     "Whether this worker currently owns the station Lease",
     ["station", "holder"],
 )
 
-# ----------------------------------------------------------
-# Initialise upload timestamp metrics.
-#
-# This keeps metric series visible even if uploads stop.
-# ----------------------------------------------------------
+
+logger.info("Worker Mode | station_id=%s", STATION_ID or "ALL")
+logger.info("Stations Remaining After Filtering: %s", len(STATIONS))
 
 initial_timestamp = time.time()
-
 for station in STATIONS:
-
     latest_successful_upload_timestamp.labels(
         station=station["id"]
-    ).set(
-        initial_timestamp
-    )
+    ).set(initial_timestamp)
+
 
 # ------------------------------------------------------------------
-# FLASK APP
+# Flask health and metrics endpoints
 # ------------------------------------------------------------------
 
 app = Flask(__name__)
@@ -341,20 +253,13 @@ app = Flask(__name__)
 
 @app.route("/health/live")
 def live():
-    """
-    Liveness probe.
-    Confirms process is running.
-    """
-
-    return Response(
-        "OK",
-        status=200
-    )
+    """Report that the process is running."""
+    return Response("OK", status=200)
 
 
 @app.route("/health/ready")
 def ready():
-    """Only report ready once this worker owns its required Lease."""
+    """Report ready only when required Lease ownership is active."""
     if not lease_ready or lease_lost.is_set():
         return Response("NOT READY", status=503)
 
@@ -363,45 +268,30 @@ def ready():
 
 @app.route("/metrics")
 def metrics():
-    """
-    Prometheus metrics endpoint.
-    """
-
+    """Expose Prometheus metrics."""
     return Response(
         generate_latest(),
-        mimetype=CONTENT_TYPE_LATEST
+        mimetype=CONTENT_TYPE_LATEST,
     )
 
 
 def start_web_server():
-    """
-    Start Flask endpoints.
-    """
-
+    """Start the Flask health and metrics server."""
     app.run(
         host="0.0.0.0",
         port=8000,
         debug=False,
-        use_reloader=False
+        use_reloader=False,
     )
 
 
 # ------------------------------------------------------------------
-# HELPER FUNCTIONS
+# Recording and upload helpers
 # ------------------------------------------------------------------
 
-
-def upload_file(
-    filepath: Path,
-    station: str
-) -> None:
-    """
-    Upload a generated file to S3 using
-    a date-partitioned structure.
-    """
-
+def upload_file(filepath: Path, station: str) -> None:
+    """Upload a recording file to S3 using a date-partitioned key."""
     current_time = datetime.now(UTC)
-
     object_key = (
         f"{station}/"
         f"{current_time.strftime('%Y/%m/%d/%H')}/"
@@ -412,7 +302,7 @@ def upload_file(
         "Uploading file | station=%s bucket=%s key=%s",
         station,
         BUCKET_NAME,
-        object_key
+        object_key,
     )
 
     upload_start = time.time()
@@ -420,300 +310,187 @@ def upload_file(
     s3.upload_file(
         str(filepath),
         BUCKET_NAME,
-        object_key
+        object_key,
     )
 
-    upload_duration = time.time() - upload_start
-
-    upload_duration_seconds.labels(
-        station=station
-    ).observe(upload_duration)
+    upload_duration_seconds.labels(station=station).observe(
+        time.time() - upload_start
+    )
 
     logger.info(
-        "Upload successful | station=%s key=%s duration_seconds=%.3f",
+        "Upload successful | station=%s key=%s",
         station,
         object_key,
-        upload_duration
     )
 
-# ----------------------------------------------------------
-# Creates retry metadata alongside a generated file.
-#
-# Metadata is used by the spool processor to determine
-# when the next upload attempt should occur.
-# ----------------------------------------------------------
 
-def create_retry_metadata(
-    metadata_path: Path
-) -> None:
+def create_retry_metadata(metadata_path: Path) -> None:
+    """Create retry metadata alongside a generated recording."""
+    now = datetime.now(timezone.utc).isoformat()
 
     metadata = {
-    "retry_count": 0,
-
-    "created_at": datetime.now(
-        timezone.utc
-    ).isoformat(),
-
-    "next_attempt": datetime.now(
-        timezone.utc
-    ).isoformat()
+        "retry_count": 0,
+        "created_at": now,
+        "next_attempt": now,
     }
 
     metadata_path.write_text(
-        json.dumps(
-            metadata,
-            indent=2
-        )
+        json.dumps(metadata, indent=2),
+        encoding="utf-8",
     )
 
-# ----------------------------------------------------------
-# Calculates exponential retry delay.
-#
-# Examples:
-#
-# retry 0 = 30 seconds
-# retry 1 = 60 seconds
-# retry 2 = 120 seconds
-# retry 3 = 240 seconds
-# ----------------------------------------------------------
 
-def calculate_backoff_seconds(
-    retry_count: int
-) -> int:
-
-    RETRY_BASE_DELAY_SECONDS = int(
-        os.getenv(
-            "RETRY_BASE_DELAY_SECONDS",
-            "30"
-        )
+def calculate_backoff_seconds(retry_count: int) -> int:
+    """Calculate capped exponential backoff."""
+    retry_base_delay_seconds = int(
+        os.getenv("RETRY_BASE_DELAY_SECONDS", "30")
     )
-
-    MAX_RETRY_DELAY_SECONDS = int(
-        os.getenv(
-            "MAX_RETRY_DELAY_SECONDS",
-            "900"
-        )
+    max_retry_delay_seconds = int(
+        os.getenv("MAX_RETRY_DELAY_SECONDS", "900")
     )
 
     return min(
-    RETRY_BASE_DELAY_SECONDS *
-    (2 ** retry_count),
-
-    MAX_RETRY_DELAY_SECONDS
-)
-
-
-# ----------------------------------------------------------
-# Adds randomisation to retry timing.
-#
-# Prevents retry storms and thundering herd effects.
-# ----------------------------------------------------------
-
-def calculate_retry_delay(
-    retry_count: int
-) -> int:
-
-    base_delay = calculate_backoff_seconds(
-        retry_count
+        retry_base_delay_seconds * (2 ** retry_count),
+        max_retry_delay_seconds,
     )
 
-    jitter = random.randint(
-        0,
-        base_delay // 2
-    )
 
-    return base_delay + jitter
+def calculate_retry_delay(retry_count: int) -> int:
+    """Add jitter to the exponential retry delay."""
+    base_delay = calculate_backoff_seconds(retry_count)
+    return base_delay + random.randint(0, base_delay // 2)
 
 
-# ----------------------------------------------------------
-# Determines whether a file is eligible
-# for another upload attempt.
-# ----------------------------------------------------------
+def should_retry(metadata_path: Path) -> bool:
+    """Return whether a file is eligible for another upload attempt."""
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    next_attempt = datetime.fromisoformat(metadata["next_attempt"])
 
-def should_retry(
-    metadata_path: Path
-) -> bool:
+    return datetime.now(timezone.utc) >= next_attempt
 
-    metadata = json.loads(
-        metadata_path.read_text()
-    )
 
-    next_attempt = datetime.fromisoformat(
-        metadata["next_attempt"]
-    )
-
-    return (
-        datetime.now(timezone.utc)
-        >= next_attempt
-    )
-
-# ----------------------------------------------------------
-# Upload retry handler
-# ----------------------------------------------------------
-def update_retry_metadata(
-    metadata_path: Path
-) -> None:
-
-    metadata = json.loads(
-        metadata_path.read_text()
-    )
-
+def update_retry_metadata(metadata_path: Path) -> None:
+    """Record a failed upload and set its next retry time."""
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     metadata["retry_count"] += 1
 
     upload_retries_total.inc()
 
-    retry_delay = calculate_retry_delay(
-        metadata["retry_count"]
-    )
-
+    retry_delay = calculate_retry_delay(metadata["retry_count"])
     metadata["next_attempt"] = (
-        datetime.now(
-            timezone.utc
-        ) +
-        timedelta(
-            seconds=retry_delay
-        )
+        datetime.now(timezone.utc) + timedelta(seconds=retry_delay)
     ).isoformat()
 
     metadata_path.write_text(
-        json.dumps(
-            metadata,
-            indent=2
-        )
+        json.dumps(metadata, indent=2),
+        encoding="utf-8",
     )
 
-    # Just initial logging for now
-    # Future will inclide a DLQ
-    MAX_RETRY_ATTEMPTS = int(
-        os.getenv(
-            "MAX_RETRY_ATTEMPTS",
-            "10"
-        )
-    )
-
-    if metadata["retry_count"] >= MAX_RETRY_ATTEMPTS:
-
-        logger.error(
-            "Retry threshold exceeded | file=%s",
-            metadata_path
-        )
+    max_retry_attempts = int(os.getenv("MAX_RETRY_ATTEMPTS", "10"))
+    if metadata["retry_count"] >= max_retry_attempts:
+        logger.error("Retry threshold exceeded | file=%s", metadata_path)
 
 
-# ----------------------------------------------------------
-# Background spool processor.
-#
-# Scans all files within the PVC-backed spool
-# directory and uploads any retry-eligible files.
-#
-# Successful uploads remove both:
-#
-# - recording file
-# - retry metadata file
-#
-# Failed uploads remain on disk and receive
-# updated retry metadata.
-# ----------------------------------------------------------
-
-def process_spool() -> None:
-
+def process_spool(station_filter: str | None = None) -> None:
+    """Upload retry-eligible spool files, optionally for one station."""
     pending_count = 0
-
     oldest_file_age = 0
 
     for file_path in OUTPUT_DIR.rglob("*.json"):
+        if lease_lost.is_set():
+            logger.error("Stopping spool processing because Lease was lost")
+            break
 
-        if file_path.name.endswith(
-            ".metadata.json"
-        ):
+        if file_path.name.endswith(".metadata.json"):
             continue
 
-        metadata_path = file_path.with_suffix(
-            ".metadata.json"
-        )
+        station = file_path.parent.name
+        if station_filter and station != station_filter:
+            continue
 
+        metadata_path = file_path.with_suffix(".metadata.json")
         if not metadata_path.exists():
             continue
 
         pending_count += 1
+        file_age = time.time() - file_path.stat().st_mtime
+        oldest_file_age = max(oldest_file_age, file_age)
 
-        file_age = (
-            time.time()
-            - file_path.stat().st_mtime
-        )
-
-        oldest_file_age = max(
-            oldest_file_age,
-            file_age
-        )
-
-        if not should_retry(
-            metadata_path
-        ):
+        if not should_retry(metadata_path):
             continue
-
-        station = file_path.parent.name
 
         logger.info(
             "Processing spool file | station=%s file=%s",
             station,
-            file_path
+            file_path,
         )
 
         try:
+            upload_file(file_path, station)
 
-            upload_file(
-                file_path,
-                station
-            )
-
-            s3_upload_success_total.labels(
-                station=station
-            ).inc()
-
+            s3_upload_success_total.labels(station=station).inc()
             latest_successful_upload_timestamp.labels(
                 station=station
-            ).set(
-                datetime.now(UTC).timestamp()
-            )
+            ).set(datetime.now(UTC).timestamp())
 
             file_path.unlink()
-
             metadata_path.unlink()
 
             logger.info(
                 "Spool upload successful | station=%s file=%s",
                 station,
-                file_path
+                file_path,
             )
 
         except Exception as error:
-
-            s3_upload_failure_total.labels(
-                station=station
-            ).inc()
-
-            update_retry_metadata(
-                metadata_path
-            )
+            s3_upload_failure_total.labels(station=station).inc()
+            update_retry_metadata(metadata_path)
 
             logger.warning(
                 "Spool upload failed | station=%s file=%s error=%s",
                 station,
                 file_path,
-                str(error)
+                str(error),
             )
-    spool_files_pending.set(
-        pending_count
-    )
 
-    spool_oldest_file_age_seconds.set(
-        oldest_file_age
-    )
+    spool_files_pending.set(pending_count)
+    spool_oldest_file_age_seconds.set(oldest_file_age)
+
 
 # ------------------------------------------------------------------
-# STARTUP
+# Lease renewal
 # ------------------------------------------------------------------
 
+def renew_lease_loop(lease_manager: LeaseManager) -> None:
+    """Renew the worker's Lease every 30 seconds; stop on uncertainty."""
+    global lease_ready
+
+    while not lease_lost.wait(30):
+        try:
+            if not lease_manager.renew():
+                logger.error("Lease ownership lost | station=%s", STATION_ID)
+                lease_ready = False
+                lease_lost.set()
+                lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
+                return
+
+            lease_renewal_total.labels(station=STATION_ID).inc()
+            logger.info("Lease renewed | station=%s", STATION_ID)
+
+        except Exception:
+            logger.exception(
+                "Lease renewal failed | station=%s",
+                STATION_ID,
+            )
+            lease_ready = False
+            lease_lost.set()
+            lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
+            return
+
+
+# ------------------------------------------------------------------
+# Startup and Lease acquisition
+# ------------------------------------------------------------------
 
 logger.info("===================================================")
 logger.info("Synthetic Generator Starting")
@@ -722,43 +499,24 @@ logger.info("Stations Configured: %s", len(STATIONS))
 logger.info(
     "Station List: %s",
     ", ".join(
-        f"\n{station['id']} ({station['name']})"
+        f"{station['id']} ({station['name']})"
         for station in STATIONS
-    )
+    ),
 )
 logger.info("Output Directory: %s", OUTPUT_DIR.absolute())
 logger.info("Metrics Endpoint: http://0.0.0.0:8000/metrics")
 logger.info("Liveness Endpoint: http://0.0.0.0:8000/health/live")
 logger.info("Readiness Endpoint: http://0.0.0.0:8000/health/ready")
-logger.info(
-    "Generation Interval: %s seconds",
-    GENERATION_INTERVAL_SECONDS
-)
+logger.info("Generation Interval: %s seconds", GENERATION_INTERVAL_SECONDS)
 logger.info("===================================================")
 
-# ------------------------------------------------------------------
-# Manager and retry acqusition
-# Fast fail if STATION_ID is missing
-# A worker cannot generate recordings without a specific station lease
-# ------------------------------------------------------------------
-# Start metrics and health endpoints once, including while waiting for a Lease.
+# Start this exactly once so metrics remain available while acquiring a Lease.
 Thread(target=start_web_server, daemon=True).start()
 
 lease_manager = None
-holder_identity = None
 
 if LEASES_ENABLED:
-    if not STATION_ID:
-        raise RuntimeError(
-            "STATION_ID is required when LEASES_ENABLED=true"
-        )
-
-    # socket.gethostname() works on Windows and in Linux containers.
-    import socket
-
-    pod_name = os.getenv("POD_NAME", socket.gethostname())
-    holder_identity = f"{STATION_ID}-worker-{pod_name}"
-    lease_manager = LeaseManager(STATION_ID, holder_identity)
+    lease_manager = LeaseManager(STATION_ID, HOLDER_IDENTITY)
 
     while not lease_lost.is_set():
         logger.info("Attempting lease acquisition | station=%s", STATION_ID)
@@ -770,7 +528,7 @@ if LEASES_ENABLED:
                 ).inc()
                 lease_owner.labels(
                     station=STATION_ID,
-                    holder=holder_identity,
+                    holder=HOLDER_IDENTITY,
                 ).set(1)
                 lease_ready = True
                 logger.info("Lease acquired | station=%s", STATION_ID)
@@ -797,308 +555,128 @@ if LEASES_ENABLED:
 
     if not lease_ready:
         raise RuntimeError("Worker stopped before acquiring its station Lease")
+
+    Thread(
+        target=renew_lease_loop,
+        args=(lease_manager,),
+        daemon=True,
+    ).start()
 else:
     logger.warning(
         "Leases disabled; running without station ownership protection"
     )
 
-POD_NAME = os.getenv("POD_NAME", os.uname().nodename)
-HOLDER_IDENTITY = f"{STATION_ID}-worker-{POD_NAME}"
 
-lease_manager = LeaseManager(STATION_ID, HOLDER_IDENTITY)
-lease_lost = Event()
-lease_ready = False
-
-# Start the metrics/health server before waiting so failed attempts are observable.
-Thread(target=start_web_server, daemon=True).start()
+# ------------------------------------------------------------------
+# Main generation loop
+# ------------------------------------------------------------------
 
 while not lease_lost.is_set():
-    logger.info("Attempting lease acquisition | station=%s", STATION_ID)
-
-    try:
-        if lease_manager.acquire():
-            lease_acquisition_success_total.labels(station=STATION_ID).inc()
-            lease_owner.labels(
-                station=STATION_ID,
-                holder=HOLDER_IDENTITY,
-            ).set(1)
-            lease_ready = True
-            logger.info("Lease acquired | station=%s", STATION_ID)
-            break
-
-        lease_acquisition_failure_total.labels(station=STATION_ID).inc()
-        logger.info("Lease is held by another worker | station=%s", STATION_ID)
-
-    except Exception:
-        lease_acquisition_failure_total.labels(station=STATION_ID).inc()
-        logger.exception("Lease acquisition failed | station=%s", STATION_ID)
-
-    time.sleep(5)
-
-if not lease_ready:
-    raise RuntimeError("Worker stopped before acquiring its station Lease")
-
-# ------------------------------------------------------------------
-# MAIN PROCESSING LOOP
-# ------------------------------------------------------------------
-def renew_lease_loop():
-    if LEASES_ENABLED:
-        Thread(target=renew_lease_loop, daemon=True).start()
-        for station in STATIONS:
-            if lease_lost.is_set():
-                logger.error("Stopping generation because Lease ownership was lost")
-                break
-            if not lease_lost.is_set():
-                process_spool() 
-
-            # Existing station processing continues here.
-
-    while not lease_lost.wait(30):
-        try:
-            if not lease_manager.renew():
-                logger.error("Lease ownership lost | station=%s", STATION_ID)
-                lease_ready = False
-                lease_lost.set()
-                lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
-                return
-
-            lease_renewal_total.labels(station=STATION_ID).inc()
-            logger.info("Lease renewed | station=%s", STATION_ID)
-
-        except Exception:
-            # Stop work if ownership cannot be confirmed.
-            logger.exception("Lease renewal failed | station=%s", STATION_ID)
-            lease_ready = False
-            lease_lost.set()
-            lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
-            return
-
-
-Thread(target=renew_lease_loop, daemon=True).start()
-
-# ------------------------------------------------------------------
-# MAIN PROCESSING LOOP
-# ------------------------------------------------------------------
-
-while True:
-
     cycle_start = time.time()
 
     logger.info(
         "Generation cycle started | stations=%s",
-        len(STATIONS)
+        len(STATIONS),
     )
 
     for station in STATIONS:
-
-        # ----------------------------------------------------------
-        # Extract station metadata
-        #
-        # Stations are now represented as configuration
-        # objects rather than simple strings.
-        #
-        # This metadata will support:
-        #
-        # - Real stream recording
-        # - Recording gap detection
-        # - Per-station dashboards
-        # - Station registry migration
-        # - Station-specific alerting
-        # ----------------------------------------------------------
+        # Stop before starting another station if ownership was lost.
+        if lease_lost.is_set():
+            logger.error("Stopping generation because Lease ownership was lost")
+            break
 
         station_id = station["id"]
         station_name = station["name"]
         country = station["country"]
         genre = station["genre"]
 
-        # ----------------------------------------------------------
-        # Allow stations to remain configured while
-        # being operationally disabled.
-        #
-        # Future use cases:
-        #
-        # - Maintenance windows
-        # - Stream decommissioning
-        # - Temporary suspension
-        # ----------------------------------------------------------
-
         if not station["enabled"]:
-
             logger.info(
                 "Station skipped | station_id=%s enabled=false",
-                station_id
+                station_id,
             )
-
             continue
 
         payload = {
-
-            # Unique station identifier used by the platform.
             "station_id": station_id,
-
-            # Human-readable station metadata.
             "station_name": station_name,
             "country": country,
             "genre": genre,
-
-            # Recording timestamp.
-            "timestamp": datetime.now(
-                UTC
-            ).isoformat(),
-
-            # Synthetic metric used to simulate
-            # recording quality.
-            "signal_strength": random.randint(
-                80,
-                100
-            ),
-
-            "status": "SUCCESS"
+            "timestamp": datetime.now(UTC).isoformat(),
+            "signal_strength": random.randint(80, 100),
+            "status": "SUCCESS",
         }
 
-        # ----------------------------------------------------------
-        # Business-health tracking
-        # These metrics enable future gap detection.
-        # ----------------------------------------------------------
-
         current_timestamp = time.time()
-
-        latest_recording_timestamp.labels(
-            station=station_id
-        ).set(
+        latest_recording_timestamp.labels(station=station_id).set(
             current_timestamp
         )
 
         station_dir = OUTPUT_DIR / station_id
-
-        station_dir.mkdir(
-            parents=True,
-            exist_ok=True
-        )
+        station_dir.mkdir(parents=True, exist_ok=True)
 
         filename = station_dir / f"{int(time.time())}.json"
+        with filename.open("w", encoding="utf-8") as file:
+            json.dump(payload, file)
 
-        with open(
-            filename,
-            "w",
-            encoding="utf-8"
-        ) as file:
+        metadata_file = filename.with_suffix(".metadata.json")
+        create_retry_metadata(metadata_file)
 
-            json.dump(
-                payload,
-                file
-            )
-
-        metadata_file = (
-            filename.with_suffix(".metadata.json")
-        )
-
-        create_retry_metadata(
-            metadata_file
-        )
-
-        recordings_generated_total.labels(
-            station=station_id
-        ).inc()
+        recordings_generated_total.labels(station=station_id).inc()
 
         logger.info(
-            (
-                "Recording generated | "
-                "station_id=%s "
-                "station_name=%s "
-                "country=%s "
-                "genre=%s "
-                "file=%s "
-                "signal_strength=%s"
-            ),
+            "Recording generated | station_id=%s station_name=%s "
+            "country=%s genre=%s file=%s signal_strength=%s",
             station_id,
             station_name,
             country,
             genre,
             filename,
-            payload["signal_strength"]
+            payload["signal_strength"],
         )
-
-        # ----------------------------------------------------------
-        # Temporary fault injection.
-        #
-        # Simulates a recording gap for a single
-        # station while the application and other
-        # stations continue operating normally.
-        #
-        # Used only for alert validation.
-        # ----------------------------------------------------------
 
         if (
             FAULT_INJECTION_STATION is not None
             and station_id == FAULT_INJECTION_STATION
         ):
-
             logger.warning(
                 "Fault injection active | station_id=%s",
-                station_id
+                station_id,
             )
-
             continue
 
         logger.info(
             "Recording queued | station=%s file=%s",
             station_id,
-            filename
+            filename,
         )
 
-        # ------------------------------------------------------
-        # Local files are removed only after a successful
-        # upload to S3.
-        #
-        # This behaviour was validated during IRSA fault
-        # testing where failed uploads remained available
-        # inside the pod filesystem.
-        #
-        # Future production architecture should replace
-        # pod-local storage with durable storage such as:
-        #
-        # - Amazon EFS
-        # - Persistent Volumes
-        #
-        # to ensure failed uploads survive pod replacement.
-        # ------------------------------------------------------
-
-    cycle_duration = round(
-        time.time() - cycle_start,
-        2
-    )
-
-    generation_cycle_duration_seconds.observe(
-        cycle_duration
-    )
+    cycle_duration = round(time.time() - cycle_start, 2)
+    generation_cycle_duration_seconds.observe(cycle_duration)
 
     logger.info(
-        (
-            "Generation cycle completed | "
-            "stations_processed=%s "
-            "duration_seconds=%s"
-        ),
-        len(
-            [
-                station
-                for station in STATIONS
-                if station["enabled"]
-            ]
-        ),
-        cycle_duration
+        "Generation cycle completed | stations_processed=%s "
+        "duration_seconds=%s",
+        len([station for station in STATIONS if station["enabled"]]),
+        cycle_duration,
     )
+
+    if lease_lost.is_set():
+        break
+
+    logger.info("Running spool processor")
+
+    # A Lease-enabled worker handles only its own station's spool files.
+    station_filter = STATION_ID if LEASES_ENABLED else None
+    process_spool(station_filter=station_filter)
 
     logger.info(
-    "Running spool processor"
+        "Sleeping before next cycle | sleep_seconds=%s",
+        GENERATION_INTERVAL_SECONDS,
     )
 
-    process_spool()
+    # Wake early if the renewal thread reports Lease loss.
+    if lease_lost.wait(GENERATION_INTERVAL_SECONDS):
+        break
 
-    logger.info(
-        "Sleeping before next cycle | sleep_seconds=60"
-    )
-
-    time.sleep(
-    GENERATION_INTERVAL_SECONDS
-)
+logger.warning("Generator stopped | lease_lost=%s", lease_lost.is_set())
