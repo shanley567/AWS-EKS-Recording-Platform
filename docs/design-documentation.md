@@ -217,8 +217,6 @@ Copy        │
 
 # Storage Design
 
-
-
 Recordings are partitioned by station and time.
 
 Example:
@@ -244,10 +242,13 @@ Benefits:
 - Data lake compatibility
 
 ---
+
 ## Upload Recovery Strategy
+
 Operational testing identified a critical reliability requirement.
 
 Testing scenario:
+
 ```text
 Recording Generated
         │
@@ -263,6 +264,7 @@ Pod Replaced
         ▼
 Recording Lost
 ```
+
 The prototype currently retains failed uploads only within ephemeral container storage.
 
 This behaviour is acceptable for synthetic test data but would be unacceptable for production audio recording workloads.
@@ -277,14 +279,17 @@ Recovery backlog must be observable
 Recovery backlog must be alertable
 
 Future implementation options:
+
 ```text
 Amazon EFS
 or 
 PersistentVolume
 ```
+
 for backend storage.
 
 Target workflow:
+
 ```text
 Recording Created
         │
@@ -372,9 +377,11 @@ Cluster Autoscaler
 ```
 
 ## Capacity-Aware Deployments
+
 Operational testing revealed a deployment failure scenario caused by pod-capacity exhaustion.
 
 Observed scenario:
+
 ```text
 Rolling Deployment
         │
@@ -400,6 +407,7 @@ Future requirements:
 - Capacity-related alerts
 
 Example alerts:
+
 ```text
 Node Pod Capacity Exhausted
 
@@ -407,6 +415,7 @@ Pods Pending > 5 Minutes
 
 Unschedulable Workloads
 ```
+
 ---
 
 # Reliability Design
@@ -445,9 +454,11 @@ Current and planned controls:
 ---
 
 ## Upload Durability Requirement
+
 Recording segments must never be discarded solely because an upload failure occurred.
 
 Production target:
+
 ```text
 Upload Failure
         │
@@ -460,6 +471,7 @@ Retry Upload
         ▼
 Eventual Success
 ```
+
 Data loss resulting from:
 
 - Pod restart
@@ -584,16 +596,16 @@ FailedScheduling Events
 
 ## Application Delivery
 
-| Area        | Signals to Monitor  |
-| ----------- | ------------------- |
-| Uploads     | Upload success rate |
-| Uploads     | Upload failure rate |
-| Performance | Upload latency      |
-| Reliability | Retry count         |
-| Reliability | Retry success rate  |
-| Throughput  | Segments processed  |
-| Delivery    | Upload backlog      |
-| Delivery    | Recovery backlog age|
+| Area        | Signals to Monitor   |
+| ----------- | -------------------- |
+| Uploads     | Upload success rate  |
+| Uploads     | Upload failure rate  |
+| Performance | Upload latency       |
+| Reliability | Retry count          |
+| Reliability | Retry success rate   |
+| Throughput  | Segments processed   |
+| Delivery    | Upload backlog       |
+| Delivery    | Recovery backlog age |
 
 Example Alerts:
 
@@ -613,14 +625,14 @@ Recovery Backlog Age Exceeds Threshold
 
 ## Network and Dependencies
 
-| Area    | Signals to Monitor          |
-| ------- | --------------------------- |
-| DNS     | Resolution failures         |
-| Streams | Connection failures         |
-| Streams | Timeout rates               |
-| AWS     | S3 connectivity             |
-| AWS     | STS authentication failures |
-| AWS     | IRSA authentication failures|
+| Area    | Signals to Monitor           |
+| ------- | ---------------------------- |
+| DNS     | Resolution failures          |
+| Streams | Connection failures          |
+| Streams | Timeout rates                |
+| AWS     | S3 connectivity              |
+| AWS     | STS authentication failures  |
+| AWS     | IRSA authentication failures |
 
 Example Alerts:
 
@@ -704,9 +716,11 @@ Missing Recordings
 ```
 
 ## Business Health Monitoring
+
 Alert validation showed that platform health and business health are not the same thing.
 
 Example
+
 ```text
 Pod Healthy
         │
@@ -716,16 +730,20 @@ Uploads Failing
         ▼
 Business Failure
 ```
+
 Therefore monitoring must include:
 
 Infrastructure Health:
+
 ```text
 CPU
 Memory
 Pods
 Nodes
 ```
+
 and Business Health:
+
 ```text
 Recording Availability
 
@@ -737,6 +755,7 @@ Recording Freshness
 
 Recovery Backlog
 ```
+
 Business health metrics take precedence over infrastructure metrics when assessing customer impact.
 
 ---
@@ -925,7 +944,8 @@ The most important additions are:
 3. Capacity-aware deployments.
 4. IRSA failure handling.
 5. Business-health monitoring.
-Recovery backlog observability.
+   Recovery backlog observability.
+
 ---
 
 # Technology Stack

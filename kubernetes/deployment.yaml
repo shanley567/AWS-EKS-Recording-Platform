@@ -85,12 +85,17 @@ spec:
           persistentVolumeClaim:
             claimName: generator-storage
 
+        - name: station-config
+
+          configMap:
+            name: station-config
+
       containers:
 
         - name: synthetic-generator
 
           # Image stored in Amazon ECR.
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.0
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.2
 
           # Always pull latest image for tag.
           imagePullPolicy: Always
@@ -104,6 +109,9 @@ spec:
             - name: S3_BUCKET_NAME
               value: "jsp-radio-recordings-bucket-2026-demo"
 
+            - name: STATIONS_CONFIG_PATH
+              value: "/app/stations.yaml"
+
             - name: OUTPUT_DIR
               value: "/data/output"
 
@@ -116,8 +124,15 @@ spec:
             - name: MAX_RETRY_DELAY_SECONDS
               value: "900"
 
+            - name: MAX_RETRY_ATTEMPTS
+              value: "10"
+
             - name: LOG_LEVEL
               value: "INFO"
+
+            # station id, not station name
+            - name: FAULT_INJECTION_STATION
+              value: ""
 
           ports:
 
@@ -126,13 +141,7 @@ spec:
               containerPort: 8000
 
           # ------------------------------------------------
-          # Persistent recording storage mount.
-          #
-          # Application writes recordings to:
-          #
-          # /data/output
-          #
-          # rather than container-local storage.
+          # Persistent recording storage.
           # ------------------------------------------------
 
           volumeMounts:
@@ -140,7 +149,13 @@ spec:
             - name: generator-storage
               mountPath: /data
 
-          # Startup probe.
+            - name: station-config
+              mountPath: /app/stations.yaml
+              subPath: stations.yaml
+
+          # ------------------------------------------------
+          # Startup Probe
+          # ------------------------------------------------
 
           startupProbe:
 
@@ -152,7 +167,9 @@ spec:
             failureThreshold: 30
             periodSeconds: 5
 
-          # Liveness probe.
+          # ------------------------------------------------
+          # Liveness Probe
+          # ------------------------------------------------
 
           livenessProbe:
 
@@ -165,7 +182,9 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 3
 
-          # Readiness probe.
+          # ------------------------------------------------
+          # Readiness Probe
+          # ------------------------------------------------
 
           readinessProbe:
 
@@ -178,7 +197,9 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 3
 
-          # Resource governance.
+          # ------------------------------------------------
+          # Resource Governance
+          # ------------------------------------------------
 
           resources:
 

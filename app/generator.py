@@ -33,7 +33,13 @@ BUCKET_NAME = os.getenv(
 )
 
 APP_DIR = Path(__file__).parent
-STATIONS_FILE = APP_DIR / "stations.yaml"
+
+STATIONS_FILE = Path(
+    os.getenv(
+        "STATIONS_CONFIG_PATH",
+        APP_DIR / "stations.local.yaml"
+    )
+)
 
 OUTPUT_DIR = Path(
     os.getenv(
@@ -58,24 +64,13 @@ GENERATION_INTERVAL_SECONDS = int(
 # TESTING CONFIGURATION
 # ------------------------------------------------------------------
 
-# Temporary fault injection used when validating
-# RecordingGapDetected alerting.
+# Temporary fault injection used for testing
+# Configured in deployment.yaml via environment variable
 #
-# Set to:
-#
-# None
-#
-# for normal operation.
-#
-# Example:
-#
-# "station-004"
-#
-# to simulate a station that has stopped
-# generating new recordings.
-#
-# FAULT_INJECTION_STATION = "station-004"
-FAULT_INJECTION_STATION = None
+
+FAULT_INJECTION_STATION = os.getenv(
+    "FAULT_INJECTION_STATION"
+)
 
 LOG_LEVEL = os.getenv(
     "LOG_LEVEL",
@@ -534,7 +529,14 @@ def update_retry_metadata(
 
     # Just initial logging for now
     # Future will inclide a DLQ
-    if metadata["retry_count"] >= 10:
+    MAX_RETRY_ATTEMPTS = int(
+        os.getenv(
+            "MAX_RETRY_ATTEMPTS",
+            "10"
+        )
+    )
+
+    if metadata["retry_count"] >= MAX_RETRY_ATTEMPTS:
 
         logger.error(
             "Retry threshold exceeded | file=%s",

@@ -58,7 +58,7 @@ docker login `
 Write-Step "Push Container"
 
 docker push `
-    548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.0
+    548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.2
 
 aws ecr describe-images `
     --repository-name synthetic-generator |
@@ -99,12 +99,24 @@ kubectl apply -f kubernetes/persistent-volume-claim.yaml
 kubectl get pvc `
     -n radio-platform
 
-kubectl get pvc -n radio-platform `
+kubectl wait `
     --for=condition=Bound `
     pvc/generator-storage `
     -n radio-platform `
     --timeout=60s
 
+#------------------------------------------------------------
+# Station Configuration
+#------------------------------------------------------------
+
+Write-Step "Deploy Station Configuration"
+
+kubectl apply `
+    -f kubernetes/stations-configmap.yaml
+
+kubectl get configmap `
+    station-config `
+    -n radio-platform
 #------------------------------------------------------------
 # Application Deployment
 #------------------------------------------------------------
@@ -152,6 +164,28 @@ $PodName = kubectl get pod `
     -l app=synthetic-generator `
     -o jsonpath="{.items[0].metadata.name}"
 
+#------------------------------------------------------------
+# Configuration Externalisation Verification
+#------------------------------------------------------------
+
+Write-Step "Validate Configuration Externalisation"
+
+Write-Host ""
+Write-Host "Station Configuration Environment Variable" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- printenv STATIONS_CONFIG_PATH
+
+Write-Host ""
+Write-Host "Mounted ConfigMap Contents" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- sh -c "head -20 /app/stations.yaml"
+
 Write-Host ""
 Write-Host "Current Pod" -ForegroundColor Yellow
 Write-Host $PodName
@@ -170,7 +204,20 @@ Write-Host "Application Environment" -ForegroundColor Yellow
 kubectl exec `
     -n radio-platform `
     $PodName `
-    -- sh -c "env | grep OUTPUT_DIR"
+    -- sh -c "env | grep -E 'OUTPUT_DIR|STATIONS_CONFIG_PATH|GENERATION_INTERVAL_SECONDS|RETRY_BASE_DELAY_SECONDS|MAX_RETRY_DELAY_SECONDS|MAX_RETRY_ATTEMPTS|LOG_LEVEL|FAULT_INJECTION_STATION'"
+
+Write-Host ""
+Write-Host "Station Configuration" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- sh -c "env | grep STATIONS"
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- sh -c "head -20 /app/stations.yaml"
 
 Write-Host ""
 Write-Host "Persistent Volume Root" -ForegroundColor Yellow

@@ -58,39 +58,40 @@ Future roadmap items include live radio stream ingestion and production-grade me
 
 # Project Status
 
-| Area                                               | Status         |
-| -------------------------------------------------- | -------------- |
-| AWS infrastructure provisioned with Terraform      | ✅ Implemented |
-| Amazon EKS cluster and managed node group          | ✅ Implemented |
-| Containerized Python synthetic generator           | ✅ Implemented |
-| Kubernetes deployment and IRSA workload identity   | ✅ Implemented |
-| Synthetic data uploaded to Amazon S3               | ✅ Implemented |
-| Configuration-driven station onboarding            | ✅ Implemented |
-| Terraform validation in GitHub Actions             | ✅ Implemented |
-| Docker build validation in GitHub Actions          | ✅ Implemented |
-| Prometheus application metrics                     | ✅ Implemented |
-| Grafana operational dashboards                     | ✅ Implemented |
-| Kubernetes liveness, readiness, and startup probes | ✅ Implemented |
-| Non-root container execution                       | ✅ Implemented |
-| Operational runbooks                               | ✅ Implemented |
-| Disaster recovery validation                       | ✅ Implemented |
-| Rolling deployment validation                      | ✅ Implemented |
-| Prometheus alerting rules                          | ✅ Implemented |
-| Prometheus alert validation                        | ✅ Implemented |
-| IRSA failure validation                            | ✅ Implemented |
-| Recording freshness monitoring                     | ✅ Implemented |
-| Recording gap detection alerting                   | ✅ Implemented |
-| Recording gap fault-injection validation           | ✅ Implemented |
-| Business-health dashboards                         | ✅ Implemented |
-| AlertManager integration                           | 🚧 In Progress |
-| Persistent volume backed upload spool              | ✅ Implemented |
-| Upload retry workflows                             | ✅ Implemented |
-| Recovery backlog monitoring                        | ✅ Implemented |
-| Spool health dashboards                            | ✅ Implemented |
-| Recording freshness SLA monitoring                 | ✅ Implemented |
-| Cluster health dashboards                          | ✅ Implemented |
-| Dedicated recording-gap detection service          | Planned        |
-| Real radio stream recording                        | Planned        |
+| Area                                                             | Status         |
+| ---------------------------------------------------------------- | -------------- |
+| AWS infrastructure provisioned with Terraform                    | ✅ Implemented |
+| Amazon EKS cluster and managed node group                        | ✅ Implemented |
+| Containerized Python synthetic generator                         | ✅ Implemented |
+| Kubernetes deployment and IRSA workload identity                 | ✅ Implemented |
+| Synthetic data uploaded to Amazon S3                             | ✅ Implemented |
+| Configuration-driven station onboarding (image rebuild required) | ✅ Implemented |
+| Terraform validation in GitHub Actions                           | ✅ Implemented |
+| Docker build validation in GitHub Actions                        | ✅ Implemented |
+| Prometheus application metrics                                   | ✅ Implemented |
+| Grafana operational dashboards                                   | ✅ Implemented |
+| Kubernetes liveness, readiness, and startup probes               | ✅ Implemented |
+| Non-root container execution                                     | ✅ Implemented |
+| Operational runbooks                                             | ✅ Implemented |
+| Disaster recovery validation                                     | ✅ Implemented |
+| Rolling deployment validation                                    | ✅ Implemented |
+| Prometheus alerting rules                                        | ✅ Implemented |
+| Prometheus alert validation                                      | ✅ Implemented |
+| IRSA failure validation                                          | ✅ Implemented |
+| Recording freshness monitoring                                   | ✅ Implemented |
+| Recording gap detection alerting                                 | ✅ Implemented |
+| Recording gap fault-injection validation                         | ✅ Implemented |
+| Business-health dashboards                                       | ✅ Implemented |
+| AlertManager integration                                         | 🚧 In Progress |
+| Persistent volume backed upload spool                            | ✅ Implemented |
+| Upload retry workflows                                           | ✅ Implemented |
+| Recovery backlog monitoring                                      | ✅ Implemented |
+| Spool health dashboards                                          | ✅ Implemented |
+| Recording freshness SLA monitoring                               | ✅ Implemented |
+| Cluster health dashboards                                        | ✅ Implemented |
+| Multi-node EKS cluster validation                                | ✅ Implemented |
+| Dedicated recording-gap detection service                        | Planned        |
+| Real radio stream recording                                      | Planned        |
 
 The platform has been successfully destroyed and recreated using Terraform and operational runbooks, validating that infrastructure and deployment processes are reproducible and recoverable.
 
@@ -110,10 +111,12 @@ GitHub Actions
               │
               ▼
        AWS Infrastructure
-       ├── Amazon VPC
-       ├── Amazon EKS
-       ├── Amazon ECR
-       └── Amazon S3
+        ├── Amazon VPC
+        ├── Amazon EKS
+        │    ├── Worker Node A
+        │    └── Worker Node B
+        ├── Amazon ECR
+        └── Amazon S3
               │
               ▼
       Kubernetes Workloads
@@ -311,6 +314,8 @@ The platform has been validated against the following operational scenarios:
 - Backlog recovery validation
 - Recovery metrics validation
 - Spool monitoring validation
+- Persistent volume survival across pod replacement
+- Multi-node cluster scheduling validation
 
 This validation demonstrates that the platform can be recreated, monitored, operated, and fault-tested using documented procedures.
 
@@ -927,25 +932,26 @@ Always verify:
 - SLO monitoring
 - Multi-environment promotion
 - Automated recovery workflows
-✅ Persistent upload recovery
-✅ Retry workflows
-✅ Recovery metrics
-✅ Spool health monitoring
-✅ Queue backlog observability
+  ✅ Persistent upload recovery
+  ✅ Retry workflows
+  ✅ Recovery metrics
+  ✅ Spool health monitoring
+  ✅ Queue backlog observability
+
 ---
 
 # Release Milestones
 
-| Release | Capability                                                                  |
-| ------- | -------------------------------------------------------------               |
-| v0.5.4  | Health probes, non-root containers, Grafana dashboard                       |
-| v0.5.5  | Dynamic station onboarding using stations.yaml                              |
-| v0.5.6  | Deployment-safe observability and operational KPIs                          |
-| v0.5.7  | Prometheus alerting and operational validation                              |
-| v0.6.2  | Recording freshness monitoring and business-health dashboards               |
-| v0.6.3  | Recording gap detection and alert lifecycle validation                      |
-| v0.7.0  | Persistent upload spool, retry workflows and recovery observability         |
-| v0.7.1  | SRE-focused business-health, recovery-health and cluster-health dashboards  |
+| Release | Capability                                                       |
+| ------- | ---------------------------------------------------------------- |
+| v0.5.4  | Health probes, non-root containers, Grafana dashboard            |
+| v0.5.5  | Dynamic station onboarding using stations.yaml                   |
+| v0.5.6  | Deployment-safe observability and operational KPIs               |
+| v0.5.7  | Prometheus alerting and operational validation                   |
+| v0.6.2  | Recording freshness monitoring and business-health dashboards    |
+| v0.6.3  | Recording gap detection and alert lifecycle validation           |
+| v0.7.0  | Persistent storage, recovery workflows and runtime configuration |
+| v0.7.1  | Cluster-health dashboards and multi-node operational validation  |
 
 ---
 
@@ -993,11 +999,19 @@ Notification routing
 Incident workflows
 Escalation policies
 
+## Phase 4.6 - Configuration Externalisation 🚧
+
+- Station configuration via ConfigMap
+- Runtime tuning via environment variables
+- Fault injection configuration
+- Retry policy configuration
+- Build-once, configure-many deployment model
+
 ## Phase 5 - Real Recording Workloads
 
 - Live radio stream ingestion
 - Recording segment management
-✅ Upload retries
+  ✅ Upload retries
 - Delivery validation
 
 ## Phase 6 - Production Hardening

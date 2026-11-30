@@ -1,3 +1,4 @@
+---
 name: CI
 
 on:
@@ -183,14 +184,31 @@ jobs:
           import yaml
 
           with open(
-              "app/stations.yaml",
+              "kubernetes/stations-configmap.yaml",
               "r",
               encoding="utf-8"
           ) as file:
 
-              config = yaml.safe_load(file)
+              configmap = yaml.safe_load(file)
 
-          stations = config.get("stations", [])
+          stations_yaml = (
+              configmap
+              .get("data", {})
+              .get("stations.yaml")
+          )
+
+          assert stations_yaml, (
+              "stations.yaml not found in ConfigMap."
+          )
+
+          config = yaml.safe_load(
+              stations_yaml
+          )
+
+          stations = config.get(
+              "stations",
+              []
+          )
 
           assert stations, (
               "No stations configured."
@@ -409,3 +427,4 @@ jobs:
           echo "- Bandit"
           echo "- SBOM Generation"
           echo "- Vulnerability Scanning"
+          
