@@ -144,10 +144,15 @@ kubectl get svc `
 
 Write-Step "Validate Configuration Externalisation"
 
-kubectl logs `
-    deployment/synthetic-generator `
+kubectl exec `
     -n radio-platform `
-    --tail=50
+    $PodName `
+    -- printenv STATIONS_CONFIG_PATH
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- head -20 /app/stations.yaml
 
 #------------------------------------------------------------
 # Application Logs
