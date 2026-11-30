@@ -258,6 +258,11 @@ spool_oldest_file_age_seconds = Gauge(
     "Age of oldest file in spool"
 )
 
+logger.info(
+    "Worker Mode | station_id=%s",
+    STATION_ID or "ALL"
+)
+
 # ----------------------------------------------------------
 # Initialise upload timestamp metrics.
 #
