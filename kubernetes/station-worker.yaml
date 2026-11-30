@@ -41,6 +41,9 @@ spec:
 
             - name: STATION_ID
               value: station-001
+              
+            - name: LEASES_ENABLED
+              value: "true"
 
             - name: POD_NAME
               valueFrom:
@@ -158,6 +161,9 @@ spec:
             - name: STATION_ID
               value: station-002
 
+            - name: LEASES_ENABLED
+              value: "true"
+
             - name: POD_NAME
               valueFrom:
                 fieldRef:
@@ -274,6 +280,9 @@ spec:
             - name: STATION_ID
               value: station-003
 
+            - name: LEASES_ENABLED
+              value: "true"
+
             - name: POD_NAME
               valueFrom:
                 fieldRef:
@@ -389,6 +398,9 @@ spec:
 
             - name: STATION_ID
               value: station-004
+
+            - name: LEASES_ENABLED
+              value: "true"
 
             - name: POD_NAME
               valueFrom:
