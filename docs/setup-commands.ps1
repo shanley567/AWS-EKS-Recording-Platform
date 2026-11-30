@@ -58,7 +58,7 @@ docker login `
 Write-Step "Push Container"
 
 docker push `
-    548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:latest
+    548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.2
 
 aws ecr describe-images `
     --repository-name synthetic-generator |
