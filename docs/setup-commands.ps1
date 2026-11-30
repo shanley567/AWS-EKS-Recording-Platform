@@ -170,7 +170,7 @@ Write-Host "Application Environment" -ForegroundColor Yellow
 kubectl exec `
     -n radio-platform `
     $PodName `
-    -- sh -c "env | grep OUTPUT_DIR"
+    -- sh -c "env | grep -E 'OUTPUT_DIR|STATIONS_CONFIG_PATH|GENERATION_INTERVAL_SECONDS|RETRY_BASE_DELAY_SECONDS|MAX_RETRY_DELAY_SECONDS|MAX_RETRY_ATTEMPTS|LOG_LEVEL|FAULT_INJECTION_STATION'"
 
 Write-Host ""
 Write-Host "Station Configuration" -ForegroundColor Yellow
