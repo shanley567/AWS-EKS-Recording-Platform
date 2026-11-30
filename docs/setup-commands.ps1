@@ -30,6 +30,23 @@ function Write-Failure {
     Write-Host "[FAIL] $Message" -ForegroundColor Red
 }
 
+function Invoke-CommandCheck {
+
+    param(
+        [scriptblock]$Command,
+        [string]$ErrorMessage
+    )
+
+    & $Command
+
+    if ($LASTEXITCODE -ne 0) {
+
+        Write-Failure $ErrorMessage
+
+        throw $ErrorMessage
+    }
+}
+
 #------------------------------------------------------------
 # Terraform
 #------------------------------------------------------------
