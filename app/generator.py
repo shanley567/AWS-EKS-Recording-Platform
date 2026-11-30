@@ -64,6 +64,13 @@ GENERATION_INTERVAL_SECONDS = int(
 
 STATION_ID = os.getenv("STATION_ID")
 
+# Set to "true" in station worker pods. Set to "false" for local
+# runs that should retain the existing all-stations behavior.
+LEASES_ENABLED = os.getenv("LEASES_ENABLED", "false").lower() == "true"
+
+lease_lost = Event()
+lease_ready = not LEASES_ENABLED
+
 # ------------------------------------------------------------------
 # TESTING CONFIGURATION
 # ------------------------------------------------------------------
