@@ -142,18 +142,6 @@ kubectl get svc `
     -n radio-platform `
     --show-labels
 
-Write-Step "Validate Configuration Externalisation"
-
-kubectl exec `
-    -n radio-platform `
-    $PodName `
-    -- printenv STATIONS_CONFIG_PATH
-
-kubectl exec `
-    -n radio-platform `
-    $PodName `
-    -- head -20 /app/stations.yaml
-
 #------------------------------------------------------------
 # Application Logs
 #------------------------------------------------------------
@@ -175,6 +163,28 @@ $PodName = kubectl get pod `
     -n radio-platform `
     -l app=synthetic-generator `
     -o jsonpath="{.items[0].metadata.name}"
+
+#------------------------------------------------------------
+# Configuration Externalisation Verification
+#------------------------------------------------------------
+
+Write-Step "Validate Configuration Externalisation"
+
+Write-Host ""
+Write-Host "Station Configuration Environment Variable" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- printenv STATIONS_CONFIG_PATH
+
+Write-Host ""
+Write-Host "Mounted ConfigMap Contents" -ForegroundColor Yellow
+
+kubectl exec `
+    -n radio-platform `
+    $PodName `
+    -- sh -c "head -20 /app/stations.yaml"
 
 Write-Host ""
 Write-Host "Current Pod" -ForegroundColor Yellow
