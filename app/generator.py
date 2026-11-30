@@ -741,8 +741,66 @@ logger.info("===================================================")
 # Fast fail if STATION_ID is missing
 # A worker cannot generate recordings without a specific station lease
 # ------------------------------------------------------------------
-if not STATION_ID:
-    raise RuntimeError("STATION_ID is required when station leases are enabled")
+# Start metrics and health endpoints once, including while waiting for a Lease.
+Thread(target=start_web_server, daemon=True).start()
+
+lease_manager = None
+holder_identity = None
+
+if LEASES_ENABLED:
+    if not STATION_ID:
+        raise RuntimeError(
+            "STATION_ID is required when LEASES_ENABLED=true"
+        )
+
+    # socket.gethostname() works on Windows and in Linux containers.
+    import socket
+
+    pod_name = os.getenv("POD_NAME", socket.gethostname())
+    holder_identity = f"{STATION_ID}-worker-{pod_name}"
+    lease_manager = LeaseManager(STATION_ID, holder_identity)
+
+    while not lease_lost.is_set():
+        logger.info("Attempting lease acquisition | station=%s", STATION_ID)
+
+        try:
+            if lease_manager.acquire():
+                lease_acquisition_success_total.labels(
+                    station=STATION_ID
+                ).inc()
+                lease_owner.labels(
+                    station=STATION_ID,
+                    holder=holder_identity,
+                ).set(1)
+                lease_ready = True
+                logger.info("Lease acquired | station=%s", STATION_ID)
+                break
+
+            lease_acquisition_failure_total.labels(
+                station=STATION_ID
+            ).inc()
+            logger.info(
+                "Lease is held by another worker | station=%s",
+                STATION_ID,
+            )
+
+        except Exception:
+            lease_acquisition_failure_total.labels(
+                station=STATION_ID
+            ).inc()
+            logger.exception(
+                "Lease acquisition failed | station=%s",
+                STATION_ID,
+            )
+
+        time.sleep(5)
+
+    if not lease_ready:
+        raise RuntimeError("Worker stopped before acquiring its station Lease")
+else:
+    logger.warning(
+        "Leases disabled; running without station ownership protection"
+    )
 
 POD_NAME = os.getenv("POD_NAME", os.uname().nodename)
 HOLDER_IDENTITY = f"{STATION_ID}-worker-{POD_NAME}"
