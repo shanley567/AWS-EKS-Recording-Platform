@@ -143,6 +143,18 @@ kubectl wait `
     -n radio-platform `
     --timeout=60s
 
+if ($LASTEXITCODE -ne 0) {
+
+    Write-Failure "PVC failed to bind"
+
+    kubectl get pvc `
+        -n radio-platform
+
+    exit 1
+}
+
+Write-Success "PVC successfully bound"
+
 #------------------------------------------------------------
 # Station Configuration
 #------------------------------------------------------------
