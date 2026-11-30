@@ -163,14 +163,32 @@ Write-Step "Deploy Application"
 
 kubectl apply -f kubernetes/deployment.yaml
 
-Invoke-CommandCheck {
+kubectl rollout status `
+    deployment/synthetic-generator `
+    -n radio-platform `
+    --timeout=45s
 
-    kubectl rollout status `
-        deployment/synthetic-generator `
+$PodStatus = kubectl get pod `
+    -n radio-platform `
+    -l app=synthetic-generator `
+    -o jsonpath="{.items[0].status.phase}"
+
+if ($PodStatus -ne "Running") {
+
+    Write-Failure "Application deployment failed"
+
+    kubectl get pods `
         -n radio-platform `
-        --timeout=45s
+        -o wide
 
-} "Application rollout failed"
+    kubectl describe deployment `
+        synthetic-generator `
+        -n radio-platform
+
+    exit 1
+}
+
+Write-Success "Application successfully deployed"
 
 kubectl get pods `
     -n radio-platform `
