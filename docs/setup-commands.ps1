@@ -99,7 +99,7 @@ kubectl apply -f kubernetes/persistent-volume-claim.yaml
 kubectl get pvc `
     -n radio-platform
 
-kubectl get pvc -n radio-platform `
+kubectl wait `
     --for=condition=Bound `
     pvc/generator-storage `
     -n radio-platform `
