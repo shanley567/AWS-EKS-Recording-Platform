@@ -354,14 +354,11 @@ def live():
 
 @app.route("/health/ready")
 def ready():
-    """
-    Readiness probe.
-    """
+    """Only report ready once this worker owns its required Lease."""
+    if not lease_ready or lease_lost.is_set():
+        return Response("NOT READY", status=503)
 
-    return Response(
-        "READY",
-        status=200
-    )
+    return Response("READY", status=200)
 
 
 @app.route("/metrics")
