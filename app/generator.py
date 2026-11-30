@@ -22,7 +22,9 @@ from prometheus_client import (
     generate_latest,
     Gauge
 )
+from threading import Event, Thread
 
+from lease_manager import LeaseManager
 # ------------------------------------------------------------------
 # CONFIGURATION
 # ------------------------------------------------------------------
@@ -733,6 +735,50 @@ logger.info(
     GENERATION_INTERVAL_SECONDS
 )
 logger.info("===================================================")
+
+# ------------------------------------------------------------------
+# Manager and retry acqusition
+# Fast fail if STATION_ID is missing
+# A worker cannot generate recordings without a specific station lease
+# ------------------------------------------------------------------
+if not STATION_ID:
+    raise RuntimeError("STATION_ID is required when station leases are enabled")
+
+POD_NAME = os.getenv("POD_NAME", os.uname().nodename)
+HOLDER_IDENTITY = f"{STATION_ID}-worker-{POD_NAME}"
+
+lease_manager = LeaseManager(STATION_ID, HOLDER_IDENTITY)
+lease_lost = Event()
+lease_ready = False
+
+# Start the metrics/health server before waiting so failed attempts are observable.
+Thread(target=start_web_server, daemon=True).start()
+
+while not lease_lost.is_set():
+    logger.info("Attempting lease acquisition | station=%s", STATION_ID)
+
+    try:
+        if lease_manager.acquire():
+            lease_acquisition_success_total.labels(station=STATION_ID).inc()
+            lease_owner.labels(
+                station=STATION_ID,
+                holder=HOLDER_IDENTITY,
+            ).set(1)
+            lease_ready = True
+            logger.info("Lease acquired | station=%s", STATION_ID)
+            break
+
+        lease_acquisition_failure_total.labels(station=STATION_ID).inc()
+        logger.info("Lease is held by another worker | station=%s", STATION_ID)
+
+    except Exception:
+        lease_acquisition_failure_total.labels(station=STATION_ID).inc()
+        logger.exception("Lease acquisition failed | station=%s", STATION_ID)
+
+    time.sleep(5)
+
+if not lease_ready:
+    raise RuntimeError("Worker stopped before acquiring its station Lease")
 
 # ------------------------------------------------------------------
 # MAIN PROCESSING LOOP
