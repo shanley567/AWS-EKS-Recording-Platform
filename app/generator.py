@@ -60,6 +60,8 @@ GENERATION_INTERVAL_SECONDS = int(
     )
 )
 
+STATION_ID = os.getenv("STATION_ID")
+
 # ------------------------------------------------------------------
 # TESTING CONFIGURATION
 # ------------------------------------------------------------------
@@ -192,6 +194,13 @@ def load_stations() -> list[dict]:
 
 STATIONS = load_stations()
 
+if STATION_ID:
+    STATIONS = [
+        station
+        for station in STATIONS
+        if station["id"] == STATION_ID
+    ]
+
 # ------------------------------------------------------------------
 # AWS CLIENTS
 # ------------------------------------------------------------------
@@ -257,6 +266,22 @@ spool_oldest_file_age_seconds = Gauge(
     "spool_oldest_file_age_seconds",
     "Age of oldest file in spool"
 )
+
+logger.info(
+    "Worker Mode | station_id=%s",
+    STATION_ID or "ALL"
+)
+
+logger.info(
+    "Raw STATION_ID env: %s",
+    repr(STATION_ID)
+)
+
+logger.info(
+    "Stations Remaining After Filtering: %s",
+    len(STATIONS)
+)
+
 
 # ----------------------------------------------------------
 # Initialise upload timestamp metrics.

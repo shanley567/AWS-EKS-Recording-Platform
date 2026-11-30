@@ -1,0 +1,442 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: station-001-worker
+  namespace: radio-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: station-worker
+      station-id: station-001
+
+  template:
+
+    metadata:
+      labels:
+        app: station-worker
+        station-id: station-001
+
+    spec:
+
+      serviceAccountName: synthetic-generator
+
+      terminationGracePeriodSeconds: 60
+
+      containers:
+
+        - name: station-worker
+
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+
+          imagePullPolicy: Always
+
+          ports:
+            - containerPort: 8000
+
+          env:
+
+            - name: STATION_ID
+              value: station-001
+
+            - name: STATIONS_CONFIG_PATH
+              value: /app/stations.yaml
+
+            - name: OUTPUT_DIR
+              value: /app/output
+
+            - name: GENERATION_INTERVAL_SECONDS
+              value: "60"
+
+            - name: RETRY_BASE_DELAY_SECONDS
+              value: "30"
+
+            - name: MAX_RETRY_DELAY_SECONDS
+              value: "900"
+
+            - name: MAX_RETRY_ATTEMPTS
+              value: "10"
+
+            - name: LOG_LEVEL
+              value: INFO
+
+          volumeMounts:
+
+            - name: station-config
+              mountPath: /app/stations.yaml
+              subPath: stations.yaml
+
+          resources:
+
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          readinessProbe:
+
+            httpGet:
+              path: /health/ready
+              port: 8000
+
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+          livenessProbe:
+
+            httpGet:
+              path: /health/live
+              port: 8000
+
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+      volumes:
+
+        - name: station-config
+
+          configMap:
+            name: station-config
+
+---
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: station-002-worker
+  namespace: radio-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: station-worker
+      station-id: station-002
+
+  template:
+
+    metadata:
+      labels:
+        app: station-worker
+        station-id: station-002
+
+    spec:
+
+      serviceAccountName: synthetic-generator
+
+      terminationGracePeriodSeconds: 60
+
+      containers:
+
+        - name: station-worker
+
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+
+          imagePullPolicy: Always
+
+          ports:
+            - containerPort: 8000
+
+          env:
+
+            - name: STATION_ID
+              value: station-002
+
+            - name: STATIONS_CONFIG_PATH
+              value: /app/stations.yaml
+
+            - name: OUTPUT_DIR
+              value: /app/output
+
+            - name: GENERATION_INTERVAL_SECONDS
+              value: "60"
+
+            - name: RETRY_BASE_DELAY_SECONDS
+              value: "30"
+
+            - name: MAX_RETRY_DELAY_SECONDS
+              value: "900"
+
+            - name: MAX_RETRY_ATTEMPTS
+              value: "10"
+
+            - name: LOG_LEVEL
+              value: INFO
+
+          volumeMounts:
+
+            - name: station-config
+              mountPath: /app/stations.yaml
+              subPath: stations.yaml
+
+          resources:
+
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          readinessProbe:
+
+            httpGet:
+              path: /health/ready
+              port: 8000
+
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+          livenessProbe:
+
+            httpGet:
+              path: /health/live
+              port: 8000
+
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+      volumes:
+
+        - name: station-config
+
+          configMap:
+            name: station-config
+
+---
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: station-003-worker
+  namespace: radio-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: station-worker
+      station-id: station-003
+
+  template:
+
+    metadata:
+      labels:
+        app: station-worker
+        station-id: station-003
+
+    spec:
+
+      serviceAccountName: synthetic-generator
+
+      terminationGracePeriodSeconds: 60
+
+      containers:
+
+        - name: station-worker
+
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+
+          imagePullPolicy: Always
+
+          ports:
+            - containerPort: 8000
+
+          env:
+
+            - name: STATION_ID
+              value: station-003
+
+            - name: STATIONS_CONFIG_PATH
+              value: /app/stations.yaml
+
+            - name: OUTPUT_DIR
+              value: /app/output
+
+            - name: GENERATION_INTERVAL_SECONDS
+              value: "60"
+
+            - name: RETRY_BASE_DELAY_SECONDS
+              value: "30"
+
+            - name: MAX_RETRY_DELAY_SECONDS
+              value: "900"
+
+            - name: MAX_RETRY_ATTEMPTS
+              value: "10"
+
+            - name: LOG_LEVEL
+              value: INFO
+
+          volumeMounts:
+
+            - name: station-config
+              mountPath: /app/stations.yaml
+              subPath: stations.yaml
+
+          resources:
+
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          readinessProbe:
+
+            httpGet:
+              path: /health/ready
+              port: 8000
+
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+          livenessProbe:
+
+            httpGet:
+              path: /health/live
+              port: 8000
+
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+      volumes:
+
+        - name: station-config
+
+          configMap:
+            name: station-config
+
+---
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: station-004-worker
+  namespace: radio-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: station-worker
+      station-id: station-004
+
+  template:
+
+    metadata:
+      labels:
+        app: station-worker
+        station-id: station-004
+
+    spec:
+
+      serviceAccountName: synthetic-generator
+
+      terminationGracePeriodSeconds: 60
+
+      containers:
+
+        - name: station-worker
+
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+
+          imagePullPolicy: Always
+
+          ports:
+            - containerPort: 8000
+
+          env:
+
+            - name: STATION_ID
+              value: station-004
+
+            - name: STATIONS_CONFIG_PATH
+              value: /app/stations.yaml
+
+            - name: OUTPUT_DIR
+              value: /app/output
+
+            - name: GENERATION_INTERVAL_SECONDS
+              value: "60"
+
+            - name: RETRY_BASE_DELAY_SECONDS
+              value: "30"
+
+            - name: MAX_RETRY_DELAY_SECONDS
+              value: "900"
+
+            - name: MAX_RETRY_ATTEMPTS
+              value: "10"
+
+            - name: LOG_LEVEL
+              value: INFO
+
+          volumeMounts:
+
+            - name: station-config
+              mountPath: /app/stations.yaml
+              subPath: stations.yaml
+
+          resources:
+
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          readinessProbe:
+
+            httpGet:
+              path: /health/ready
+              port: 8000
+
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+          livenessProbe:
+
+            httpGet:
+              path: /health/live
+              port: 8000
+
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+      volumes:
+
+        - name: station-config
+
+          configMap:
+            name: station-config
