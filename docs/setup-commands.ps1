@@ -188,6 +188,31 @@ if ($PodStatus -ne "Running") {
     exit 1
 }
 
+$WaitingReason = kubectl get pod `
+    -n radio-platform `
+    -l app=synthetic-generator `
+    -o jsonpath="{.items[0].status.containerStatuses[0].state.waiting.reason}"
+
+if (
+    $WaitingReason -eq "ImagePullBackOff" -or
+    $WaitingReason -eq "ErrImagePull"
+) {
+
+    Write-Failure "Container image pull failed"
+
+    kubectl describe pod `
+        $(
+            kubectl get pod `
+                -n radio-platform `
+                -l app=synthetic-generator `
+                -o jsonpath="{.items[0].metadata.name}"
+        ) `
+        -n radio-platform
+
+    exit 1
+}
+
+
 Write-Success "Application successfully deployed"
 
 kubectl get pods `
