@@ -842,7 +842,16 @@ if not lease_ready:
 # MAIN PROCESSING LOOP
 # ------------------------------------------------------------------
 def renew_lease_loop():
-    global lease_ready
+    if LEASES_ENABLED:
+        Thread(target=renew_lease_loop, daemon=True).start()
+        for station in STATIONS:
+            if lease_lost.is_set():
+                logger.error("Stopping generation because Lease ownership was lost")
+                break
+            if not lease_lost.is_set():
+                process_spool() 
+
+            # Existing station processing continues here.
 
     while not lease_lost.wait(30):
         try:
