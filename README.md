@@ -61,10 +61,9 @@ The platform currently generates synthetic recording metadata, uploads it to Ama
 | Multi-node EKS validation | ✅ Implemented |
 | Persistent-volume-backed upload spool | Planned |
 | AlertManager integration | Planned |
-| Graceful Lease release | Planned |
+| Graceful Lease release | ✅ Implemented |
 | Fencing tokens | Planned |
 | Dedicated recording-gap detection service | Planned |
-| Real radio stream recording | Planned |
 
 ---
 
@@ -328,6 +327,22 @@ kubectl delete pod `
 ```
 
 The `lease_acquisition_failure_total` metric is cumulative. A large historical count is not necessarily evidence of a current problem. Use a recent `increase()` and inspect the Lease and worker logs to determine current health.
+
+# Graceful Shutdown
+
+Station workers trap:
+
+- SIGTERM
+- SIGINT
+
+During shutdown:
+
+1. Stop accepting new work.
+2. Mark readiness probe unhealthy.
+3. Release station Lease.
+4. Exit.
+
+This allows rollouts and pod replacement without waiting for Lease expiry.
 
 ---
 
@@ -630,6 +645,7 @@ Implemented controls include:
 | v0.7.0 | Upload recovery concepts and runtime configuration |
 | v0.7.1 | Cluster-health dashboards |
 | v0.7.4 | Four station workers, Kubernetes Leases and Lease metrics |
+| v0.7.5 | Graceful shutdowns enabled |
 
 ---
 
