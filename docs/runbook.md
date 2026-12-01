@@ -7,18 +7,22 @@ Rebuild and restore the complete platform after:
 - Terraform destroy
 - EKS cluster recreation
 - Local development environment reset
+- Application or container image replacement
+- Monitoring stack reinstallation
 
 This runbook restores:
 
-- AWS Infrastructure
-- EKS
-- Application
-- S3 Upload Pipeline
+- AWS infrastructure
+- Amazon EKS
+- Station worker deployments
+- Kubernetes Station Leases
+- Lease RBAC
+- S3 upload pipeline
 - Prometheus
 - Grafana
-- Dashboarding
-- Health Checks
-- Prometheus Alerting
+- ServiceMonitor discovery
+- Prometheus alert rules
+- Health endpoints
 
 ---
 
@@ -28,27 +32,28 @@ From the Terraform directory:
 
 ```powershell
 terraform init
-```
-
-```powershell
 terraform plan
-```
-
-```powershell
 terraform apply
 ```
 
-Wait until:
+Wait for:
 
 ```text
 Apply complete!
 ```
 
+Record the Terraform outputs:
+
+- `cluster_name`
+- `bucket_name`
+- `ecr_repository_url`
+- `generator_iam_role_arn`
+
+Do not proceed if the wrong AWS account or cluster is active.
+
 ---
 
 # 2. Configure kubectl
-
-Update kubeconfig:
 
 ```powershell
 aws eks update-kubeconfig `
@@ -60,9 +65,10 @@ Verify connectivity:
 
 ```powershell
 kubectl get nodes
+kubectl get pods -n kube-system
 ```
 
-Expected:
+Every node should have:
 
 ```text
 STATUS   Ready
@@ -72,31 +78,36 @@ STATUS   Ready
 
 # 3. Verify Core Cluster Components
 
-```powershell
-kubectl get pods -n kube-system
-```
-
-Expected:
+Expected components:
 
 ```text
 aws-node
 coredns
 kube-proxy
+ebs-csi-controller
+ebs-csi-node
 ```
 
-All should be running.
+Check:
+
+```powershell
+kubectl get pods -n kube-system
+kubectl get storageclass
+```
+
+The `gp2` storage class uses `kubernetes.io/aws-ebs` and `WaitForFirstConsumer`.
 
 ---
 
-# 4. Verify ECR Repository
+# 4. Verify ECR
 
 ```powershell
 aws ecr describe-repositories `
---repository-names synthetic-generator `
---region eu-west-2
+  --repository-names synthetic-generator `
+  --region eu-west-2
 ```
 
-Expected:
+Expected repository:
 
 ```text
 synthetic-generator
@@ -104,104 +115,56 @@ synthetic-generator
 
 ---
 
-# 5. Build Application Image
+# 5. Build and Push the Application Image
 
-Navigate to:
-
-```powershell
-cd app
-```
-
-Build latest version:
+From the repository root:
 
 ```powershell
-docker build -t <docker_image_version> .
+Set-Location app
+docker build -t synthetic-generator:v0.7.4 .
 ```
 
-Tag:
-
-```powershell
-docker tag <docker_image_version> `
-548722508417.dkr.ecr.eu-west-2.amazonaws.com/<docker_image_version>
-```
-
----
-
-# 6. Authenticate Docker To ECR
-
-ECR authentication tokens expire regularly.
+Authenticate:
 
 ```powershell
 aws ecr get-login-password `
---region eu-west-2 |
+  --region eu-west-2 |
 docker login `
---username AWS `
---password-stdin `
-548722508417.dkr.ecr.eu-west-2.amazonaws.com
+  --username AWS `
+  --password-stdin `
+  548722508417.dkr.ecr.eu-west-2.amazonaws.com
 ```
 
-Expected:
-
-```text
-Login Succeeded
-```
-
----
-
-# 7. Push Image
+Tag and push:
 
 ```powershell
+docker tag synthetic-generator:v0.7.4 `
+  548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
+
 docker push `
-<tagged_docker_image_version>
-```
-
-Expected:
-
-```text
-digest: sha256:...
-```
-
-Verify Push:
-
-```powershell
-aws ecr list-images `
---repository-name synthetic-generator `
---region eu-west-2
-```
-
-If image does not show, verification steps:
-
-1. List docker images
-2. Re-build
-3. Tag Image
-4. ECR Auth
-5. ECR push
-
----
-
-# 8. Recreate Application Namespace
-
-```powershell
-kubectl apply -f kubernetes/namespace.yaml
+  548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
 ```
 
 Verify:
 
 ```powershell
-kubectl get ns
-```
-
-Expected:
-
-```text
-radio-platform
+aws ecr describe-images `
+  --repository-name synthetic-generator `
+  --region eu-west-2
 ```
 
 ---
 
-# 9. Recreate Service Account
+# 6. Create Namespace
 
-Required for IRSA authentication.
+```powershell
+kubectl apply -f kubernetes/namespace.yaml
+kubectl get namespace radio-platform
+```
+
+---
+
+# 7. Create Service Account
 
 ```powershell
 kubectl apply -f kubernetes/serviceaccount.yaml
@@ -210,27 +173,12 @@ kubectl apply -f kubernetes/serviceaccount.yaml
 Verify:
 
 ```powershell
-kubectl get sa `
--n radio-platform
+kubectl get sa synthetic-generator -n radio-platform
+kubectl get sa synthetic-generator -n radio-platform -o yaml |
+  Select-String "role-arn" -Context 0,2
 ```
 
-Expected:
-
-```text
-synthetic-generator
-```
-
-Verify IRSA annotation:
-
-```powershell
-kubectl get sa `
-synthetic-generator `
--n radio-platform `
--o yaml |
-Select-String "role-arn" -Context 0,1
-```
-
-Expected:
+Expected annotation:
 
 ```text
 eks.amazonaws.com/role-arn
@@ -238,82 +186,172 @@ eks.amazonaws.com/role-arn
 
 ---
 
-# 10. Deploy Application
+# 8. Deploy Station Lease RBAC
 
-Verify deployment image:
-
-```yaml
-image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:<image_version>
-```
-
-Deploy:
+Apply:
 
 ```powershell
-kubectl apply -f kubernetes/deployment.yaml
+kubectl apply -f kubernetes/lease-rbac.yaml
 ```
 
-Monitor rollout:
+Verify:
 
 ```powershell
-kubectl get pods `
--n radio-platform -w
+kubectl get role,rolebinding -n radio-platform
+```
+
+Verify ServiceAccount permissions:
+
+```powershell
+kubectl auth can-i get leases.coordination.k8s.io `
+  --as=system:serviceaccount:radio-platform:synthetic-generator `
+  -n radio-platform
+
+kubectl auth can-i create leases.coordination.k8s.io `
+  --as=system:serviceaccount:radio-platform:synthetic-generator `
+  -n radio-platform
+
+kubectl auth can-i update leases.coordination.k8s.io `
+  --as=system:serviceaccount:radio-platform:synthetic-generator `
+  -n radio-platform
 ```
 
 Expected:
 
 ```text
-1/1 Running
-```
-
-Verify rollout completion:
-
-```powershell
-kubectl rollout status deployment/synthetic-generator `
--n radio-platform
-```
-
-Expected:
-
-```text
-successfully rolled out
-```
-
-### If rollout fails
-
-Check deployment events:
-
-```powershell
-kubectl describe deployment `
-synthetic-generator `
--n radio-platform
-```
-
-Check pod events:
-
-```powershell
-kubectl describe pod <pod-name> `
--n radio-platform |
-Select-String "Events:" -Context 0,20
-```
-
-Example issue discovered during testing:
-
-```text
-FailedScheduling
-Too many pods
+yes
+yes
+yes
 ```
 
 ---
 
-# 11. Deploy Service
+# 9. Deploy Station Configuration
 
-Ensure Service contains:
-
-```yaml
-metadata:
-  labels:
-    app: synthetic-generator
+```powershell
+kubectl apply -f kubernetes/stations-configmap.yaml
+kubectl get configmap station-config -n radio-platform
 ```
+
+---
+
+# 10. Deploy Station Workers
+
+Apply:
+
+```powershell
+kubectl apply -f kubernetes/station-worker.yaml
+```
+
+Verify deployments:
+
+```powershell
+kubectl get deployments -n radio-platform
+```
+
+Expected:
+
+```text
+station-001-worker
+station-002-worker
+station-003-worker
+station-004-worker
+```
+
+Verify rollouts:
+
+```powershell
+kubectl rollout status deployment/station-001-worker -n radio-platform --timeout=300s
+kubectl rollout status deployment/station-002-worker -n radio-platform --timeout=300s
+kubectl rollout status deployment/station-003-worker -n radio-platform --timeout=300s
+kubectl rollout status deployment/station-004-worker -n radio-platform --timeout=300s
+```
+
+Verify pods:
+
+```powershell
+kubectl get pods -n radio-platform --show-labels
+```
+
+Expected labels:
+
+```text
+app=station-worker
+station-id=station-001
+station-id=station-002
+station-id=station-003
+station-id=station-004
+```
+
+---
+
+# 11. Verify Station Leases
+
+```powershell
+kubectl get leases -n radio-platform
+```
+
+Expected:
+
+```text
+station-001
+station-002
+station-003
+station-004
+```
+
+Display Lease details:
+
+```powershell
+kubectl get leases -n radio-platform `
+  -o custom-columns="NAME:.metadata.name,HOLDER:.spec.holderIdentity,DURATION:.spec.leaseDurationSeconds,RENEWED:.spec.renewTime"
+```
+
+Describe one Lease:
+
+```powershell
+kubectl describe lease station-001 -n radio-platform
+```
+
+The holder identity should resemble:
+
+```text
+station-001-worker-<pod-name>
+```
+
+The renewal time should update approximately every 30 seconds.
+
+---
+
+# 12. Verify Worker Logs
+
+```powershell
+kubectl logs deployment/station-001-worker -n radio-platform --tail=50
+kubectl logs deployment/station-002-worker -n radio-platform --tail=50
+kubectl logs deployment/station-003-worker -n radio-platform --tail=50
+kubectl logs deployment/station-004-worker -n radio-platform --tail=50
+```
+
+Healthy logs include:
+
+```text
+Lease acquired
+Lease renewed
+Recording generated
+Upload successful
+Spool upload successful
+```
+
+The liveness and readiness endpoints should return:
+
+```text
+/health/live  -> OK
+/health/ready -> READY
+```
+
+---
+
+# 13. Deploy and Verify the Metrics Service
 
 Apply:
 
@@ -321,236 +359,205 @@ Apply:
 kubectl apply -f kubernetes/service.yaml
 ```
 
-Verify:
+Verify service:
 
 ```powershell
-kubectl get svc `
--n radio-platform `
---show-labels
+kubectl get svc synthetic-generator `
+  -n radio-platform `
+  --show-labels
 ```
 
-Expected:
+Verify endpoints:
 
-```text
-app=synthetic-generator
+```powershell
+kubectl get endpoints synthetic-generator -n radio-platform
+kubectl get endpointslices -n radio-platform `
+  -l kubernetes.io/service-name=synthetic-generator
 ```
+
+Four pod endpoints on port `8000` should be visible.
 
 ---
 
-# 12. Verify Application
+# 14. Persistent Storage Status
 
-Check logs:
+Apply:
 
 ```powershell
-kubectl logs deployment/synthetic-generator `
--n radio-platform `
---tail=50
+kubectl apply -f kubernetes/persistent-volume-claim.yaml
+kubectl get pvc -n radio-platform
 ```
 
-Expected:
+Current behavior:
 
-```text
-Upload successful
+- The PVC may remain Pending.
+- It uses `WaitForFirstConsumer`.
+- It is not mounted by the current worker manifests.
+- Worker spools use container-local `/app/output`.
+- `/app/output` is currently ephemeral.
+
+Verify the station-001 pod has no PVC mount:
+
+```powershell
+kubectl get pod -n radio-platform `
+  -l station-id=station-001 `
+  -o jsonpath="{.items[0].spec.volumes[*].persistentVolumeClaim.claimName}"
 ```
+
+Inspect storage events:
+
+```powershell
+kubectl describe pvc generator-storage -n radio-platform
+```
+
+The Pending state is expected until a pod mounts the claim.
 
 ---
 
-# 13. Verify IRSA Credentials
+# 15. Verify IRSA Credentials
 
-Verify the pod is using IRSA:
+Get a station pod:
 
 ```powershell
-kubectl exec `
--n radio-platform `
-<pod-name> `
--- env | findstr AWS
+$PodName = kubectl get pod `
+  -n radio-platform `
+  -l station-id=station-001 `
+  -o jsonpath="{.items[0].metadata.name}"
+
+kubectl exec -n radio-platform $PodName `
+  -- env | Select-String "AWS"
 ```
 
-Expected:
+Expected variables:
 
 ```text
 AWS_ROLE_ARN
 AWS_WEB_IDENTITY_TOKEN_FILE
 AWS_REGION
+AWS_DEFAULT_REGION
 ```
-
-This confirms pod identity is being supplied through IRSA.
 
 ---
 
-# 14. Verify S3 Uploads
-
-Verify bucket exists:
-
-```powershell
-aws s3 ls
-```
-
-Check logs for:
-
-```text
-Upload successful
-```
-
-Or verify directly:
+# 16. Verify S3 Uploads
 
 ```powershell
 aws s3 ls `
-s3://jsp-radio-recordings-bucket-2026-demo `
---recursive
+  s3://jsp-radio-recordings-bucket-2026-demo/ `
+  --recursive |
+Select-Object -Last 20
 ```
 
-Expected:
+Expected prefixes:
 
 ```text
-station-001/...
-station-002/...
-station-003/...
+station-001/
+station-002/
+station-003/
+station-004/
 ```
 
 ---
 
-# 15. Create Monitoring Namespace
+# 17. Create Monitoring Namespace
 
 ```powershell
-kubectl create namespace monitoring
+kubectl create namespace monitoring `
+  --dry-run=client `
+  -o yaml |
+kubectl apply -f -
 ```
-
-If namespace already exists:
-
-```text
-Monitoring namespace already exists
-```
-
-Continue.
 
 ---
 
-# 16. Install kube-prometheus-stack
-
-Add Helm repository:
+# 18. Install kube-prometheus-stack
 
 ```powershell
 helm repo add prometheus-community `
-https://prometheus-community.github.io/helm-charts
-```
+  https://prometheus-community.github.io/helm-charts
 
-Update repositories:
-
-```powershell
 helm repo update
+
+helm upgrade --install `
+  monitoring `
+  prometheus-community/kube-prometheus-stack `
+  -n monitoring
 ```
 
-Install monitoring stack:
+Wait:
 
 ```powershell
-helm install monitoring `
-prometheus-community/kube-prometheus-stack `
--n monitoring
-```
-
----
-
-# 17. Wait For Monitoring Components
-
-```powershell
-kubectl get pods `
--n monitoring -w
-```
-
-Expected:
-
-```text
-Grafana
-
-Prometheus
-
-AlertManager
-
-Node Exporter
-
-kube-state-metrics
-
-Prometheus Operator
-```
-
-All should become:
-
-```text
-Running
-```
-
----
-
-# 18. Deploy ServiceMonitor
-
-Apply:
-
-```powershell
-kubectl apply `
--f observability/servicemonitor.yaml
-```
-
-Critical label:
-
-```yaml
-metadata:
-  labels:
-    release: monitoring
-```
-
-Without this label Prometheus will not discover the ServiceMonitor.
-
----
-
-# 19. Deploy PrometheusRule Alerts
-
-Apply alert rules:
-
-```powershell
-kubectl apply `
--f observability/prometheus-rules.yaml
+kubectl rollout status `
+  deployment/monitoring-grafana `
+  -n monitoring `
+  --timeout=300s
 ```
 
 Verify:
 
 ```powershell
-kubectl get prometheusrules `
--n monitoring
-```
-
-Expected:
-
-```text
-radio-platform-alerts
-```
-
-Verify labels:
-
-```powershell
-kubectl get prometheusrule `
-radio-platform-alerts `
--n monitoring `
---show-labels
-```
-
-Expected:
-
-```text
-release=monitoring
+kubectl get pods -n monitoring
 ```
 
 ---
 
-# 20. Verify Prometheus
+# 19. Deploy ServiceMonitor
+
+```powershell
+kubectl apply -f observability/servicemonitor.yaml
+```
+
+Verify:
+
+```powershell
+kubectl get servicemonitor -n monitoring
+kubectl get servicemonitor synthetic-generator `
+  -n monitoring `
+  --show-labels
+```
+
+The ServiceMonitor must use:
+
+```yaml
+labels:
+  release: monitoring
+```
+
+The Kubernetes Service must select:
+
+```yaml
+selector:
+  app: station-worker
+```
+
+---
+
+# 20. Deploy Prometheus Alerts
+
+```powershell
+kubectl apply -f observability/prometheus-rules.yaml
+```
+
+Verify:
+
+```powershell
+kubectl get prometheusrule -n monitoring
+kubectl get prometheusrule radio-platform-alerts `
+  -n monitoring `
+  --show-labels
+```
+
+---
+
+# 21. Verify Prometheus
 
 Port-forward:
 
 ```powershell
 kubectl port-forward `
--n monitoring `
-svc/monitoring-kube-prometheus-prometheus `
-9090:9090
+  -n monitoring `
+  svc/monitoring-kube-prometheus-prometheus `
+  9090:9090
 ```
 
 Open:
@@ -559,50 +566,74 @@ Open:
 http://localhost:9090
 ```
 
-Run query:
+Verify metrics:
 
 ```promql
 recordings_generated_total
+s3_upload_success_total
+lease_acquisition_success_total
+lease_acquisition_failure_total
+lease_renewal_total
+lease_owner
 ```
 
-Expected:
+Check recent renewal activity:
 
-```text
-station-001
-
-station-002
-
-station-003
+```promql
+increase(lease_renewal_total[5m])
 ```
 
-Verify alert rule group:
+Approximately 10 renewals per worker may appear over five minutes. Prometheus scrape timing can change the exact number.
 
-```text
-Status
-↓
-Rules
+Check recent acquisition failures:
+
+```promql
+increase(lease_acquisition_failure_total[5m])
 ```
 
-Expected:
+A zero increase indicates that any older acquisition failures are not continuing.
+
+---
+
+# 22. Verify Lease Metrics and Ownership
+
+Run:
+
+```powershell
+kubectl get leases -n radio-platform
+kubectl get pods -n radio-platform --show-labels
+```
+
+Port-forward Prometheus and compare the Kubernetes holders with the pod and metric labels.
+
+Example Lease holder:
 
 ```text
-radio-platform.rules
+station-002-worker-<pod-name>
+```
+
+Example metric labels:
+
+```text
+pod=station-002-worker-<pod-name>
+station=station-002
+holder=station-002-worker-<pod-name>
 ```
 
 ---
 
-# 21. Get Grafana Password
+# 23. Get Grafana Credentials
 
-Retrieve password:
+Retrieve the secret directly rather than displaying it in setup logs:
 
 ```powershell
+$PasswordBase64 = kubectl get secret monitoring-grafana `
+  -n monitoring `
+  -o jsonpath="{.data.admin-password}"
+
 [System.Text.Encoding]::UTF8.GetString(
-[System.Convert]::FromBase64String(
-(kubectl get secret `
--n monitoring `
-monitoring-grafana `
--o jsonpath="{.data.admin-password}")
-))
+  [System.Convert]::FromBase64String($PasswordBase64)
+)
 ```
 
 Username:
@@ -613,15 +644,13 @@ admin
 
 ---
 
-# 22. Access Grafana
-
-Port-forward:
+# 24. Access Grafana
 
 ```powershell
 kubectl port-forward `
--n monitoring `
-svc/monitoring-grafana `
-3000:80
+  -n monitoring `
+  svc/monitoring-grafana `
+  3000:80
 ```
 
 Open:
@@ -630,357 +659,381 @@ Open:
 http://localhost:3000
 ```
 
-Login:
+Import the dashboard:
 
 ```text
-admin
-<password>
+observability/dashboards/radio-recording.platform.json
 ```
 
 ---
 
-# 23. Import Dashboard
+# 25. Station Failover Test
 
-Navigate:
+Delete station 003’s pod:
 
-```text
-Dashboards
-↓
-New
-↓
-Import
+```powershell
+kubectl delete pod `
+  -l station-id=station-003 `
+  -n radio-platform
 ```
 
-Upload:
+Watch pods:
+
+```powershell
+kubectl get pods -n radio-platform -w
+```
+
+Watch Leases:
+
+```powershell
+kubectl get leases -n radio-platform -w
+```
+
+Describe station 003:
+
+```powershell
+kubectl describe lease station-003 -n radio-platform
+```
+
+Expected result:
 
 ```text
-observability/dashboards/radio-recording-platform.json
+Pod deleted
+        |
+        v
+Replacement pod scheduled
+        |
+        v
+Replacement starts
+        |
+        v
+Replacement acquires or renews the station-003 Lease
+        |
+        v
+Recording and uploads resume
+```
+
+---
+
+# 26. Health Probe Validation
+
+Port-forward station 001:
+
+```powershell
+kubectl port-forward deployment/station-001-worker `
+  8001:8000 `
+  -n radio-platform
+```
+
+Test:
+
+```powershell
+curl.exe http://localhost:8001/health/live
+curl.exe http://localhost:8001/health/ready
+curl.exe http://localhost:8001/metrics
 ```
 
 Expected:
 
 ```text
-Dashboard loads successfully
+Live:    OK
+Ready:   READY
+Metrics: recordings_generated_total
 ```
 
 ---
 
-# 24. Verify Health Endpoints
+# 27. Alert Validation
 
-Port-forward:
+## RecordingGapDetected
 
-```powershell
-kubectl port-forward `
-deployment/synthetic-generator `
-8000:8000 `
--n radio-platform
-```
-
-Test liveness:
+Trigger a controlled station gap:
 
 ```powershell
-curl.exe http://localhost:8000/health/live
+kubectl set env deployment/station-004-worker `
+  FAULT_INJECTION_STATION=station-004 `
+  -n radio-platform
 ```
 
-Expected:
+Wait for freshness metrics to become stale.
 
-```text
-OK
-```
-
----
-
-Test readiness:
+Remove the fault:
 
 ```powershell
-curl.exe http://localhost:8000/health/ready
+kubectl set env deployment/station-004-worker `
+  FAULT_INJECTION_STATION- `
+  -n radio-platform
 ```
 
-Expected:
-
-```text
-READY
-```
-
----
-
-Test metrics:
-
-```powershell
-curl.exe http://localhost:8000/metrics
-```
-
-Expected:
-
-```text
-recordings_generated_total
-```
-
----
-
-# 25. Alert Validation
-
-The following operational alert tests have been validated.
+The alert should fire during the fault and resolve after uploads resume.
 
 ## GeneratorPodDown
 
-Validation:
+Scale a station worker to zero:
 
 ```powershell
-kubectl scale deployment synthetic-generator `
---replicas=0 `
--n radio-platform
-```
-
-Expected:
-
-```text
-GeneratorPodDown
-FIRING
+kubectl scale deployment/station-004-worker `
+  --replicas=0 `
+  -n radio-platform
 ```
 
 Restore:
 
 ```powershell
-kubectl scale deployment synthetic-generator `
---replicas=1 `
--n radio-platform
+kubectl scale deployment/station-004-worker `
+  --replicas=1 `
+  -n radio-platform
 ```
-
----
 
 ## UploadFailuresDetected
 
-Validation:
-
-Break IRSA role temporarily.
-
-Verify:
+Temporarily alter or remove IRSA upload access. Application logs should show:
 
 ```text
-AssumeRoleWithWebIdentity
+S3 upload failed
 AccessDenied
+AssumeRoleWithWebIdentity
 ```
 
-in application logs.
-
-Expected:
-
-```text
-UploadFailuresDetected
-FIRING
-```
+Restore IRSA and wait for successful retries.
 
 ---
 
-## UploadFailureRateHigh
+# Lease Troubleshooting
 
-Expected after repeated upload failures:
+## Cumulative Acquisition Failures
 
-```text
-UploadFailureRateHigh
-FIRING
+`lease_acquisition_failure_total` is cumulative.
+
+Check current growth:
+
+```promql
+increase(lease_acquisition_failure_total[5m])
 ```
 
----
+If it is no longer increasing and `lease_acquisition_success_total` is `1`, prior failures have recovered.
 
-## HighCpuUsage
-
-Validation:
+Check logs:
 
 ```powershell
-kubectl exec -it `
--n radio-platform `
-<pod-name> `
--- sh
+kubectl logs deployment/station-001-worker `
+  -n radio-platform `
+  --since=10m |
+Select-String "Lease acquisition|Lease acquired|Forbidden|forbidden"
 ```
 
-Run:
+Common startup causes include:
 
-```sh
-yes > /dev/null
-```
+- Missing `lease-rbac.yaml`
+- Incorrect namespace
+- Incorrect ServiceAccount
+- Missing `coordination.k8s.io` apiGroup
+- Kubernetes API credentials unavailable
+- Wrong Role verbs
 
-Expected:
+## Renewal Metrics Increasing
 
-```text
-HighCpuUsage
-PENDING
-→
-FIRING
-```
-
-Stop:
-
-```sh
-Ctrl+C
-```
-
----
-
-# Troubleshooting
-
-## Deployment Rollout Stalled
+A successful 30-second renewal should increase `lease_renewal_total`.
 
 Check:
 
-```powershell
-kubectl rollout status deployment/synthetic-generator `
--n radio-platform
+```promql
+increase(lease_renewal_total[5m])
 ```
 
-If:
-
-```text
-deployment exceeded its progress deadline
-```
-
-Investigate scheduling:
+Check Lease failure logs:
 
 ```powershell
-kubectl describe pod <pod-name> `
--n radio-platform |
-Select-String "Events:" -Context 0,20
+kubectl logs deployment/station-001-worker `
+  -n radio-platform `
+  --since=10m |
+Select-String "Lease renewal failed|Lease ownership lost"
 ```
 
-Example:
+If renewals increase and no ownership-loss log exists, renewal is operating normally.
+
+## Lease Not Acquired
+
+Check RBAC:
+
+```powershell
+kubectl get role,rolebinding -n radio-platform
+kubectl auth can-i create leases.coordination.k8s.io `
+  --as=system:serviceaccount:radio-platform:synthetic-generator `
+  -n radio-platform
+```
+
+Check worker environment:
+
+```powershell
+kubectl exec -n radio-platform $PodName `
+  -- printenv STATION_ID LEASES_ENABLED POD_NAME
+```
+
+Check logs:
+
+```powershell
+kubectl logs deployment/station-001-worker `
+  -n radio-platform `
+  --tail=100
+```
+
+## Worker Ready but Lease Unclear
+
+Check the Lease:
+
+```powershell
+kubectl get lease station-001 -n radio-platform -o yaml
+```
+
+Check the pod:
+
+```powershell
+kubectl get pod -n radio-platform `
+  -l station-id=station-001 `
+  -o yaml
+```
+
+Confirm:
 
 ```text
-FailedScheduling
-Too many pods
+Lease holder = pod holder identity
+Lease renewTime = recent
+Readiness = True
 ```
 
----
+## Service Has No Endpoints
+
+Check pod labels:
+
+```powershell
+kubectl get pods -n radio-platform --show-labels
+```
+
+Check Service selector:
+
+```powershell
+kubectl get svc synthetic-generator `
+  -n radio-platform `
+  -o jsonpath="{.spec.selector}"
+```
+
+Expected:
+
+```json
+{"app":"station-worker"}
+```
+
+Check endpoints:
+
+```powershell
+kubectl get endpoints synthetic-generator -n radio-platform
+kubectl get endpointslices -n radio-platform `
+  -l kubernetes.io/service-name=synthetic-generator
+```
 
 ## ServiceMonitor Not Scraping
 
-Verify ServiceMonitor label:
+Verify:
+
+```powershell
+kubectl get servicemonitor synthetic-generator `
+  -n monitoring `
+  --show-labels
+```
+
+The required label is:
 
 ```yaml
 release: monitoring
 ```
 
-Verify Prometheus selector:
+Verify endpoints are populated before troubleshooting Prometheus:
 
 ```powershell
-kubectl get prometheus `
-monitoring-kube-prometheus-prometheus `
--n monitoring `
--o yaml |
-Select-String "serviceMonitorSelector" -Context 0,5
+kubectl get endpointslices -n radio-platform `
+  -l kubernetes.io/service-name=synthetic-generator
 ```
 
----
+## PVC Stays Pending
 
-## PrometheusRule Not Loaded
+This is expected while the claim has no consumer.
 
-Verify labels:
+Check:
 
 ```powershell
-kubectl get prometheusrule `
-radio-platform-alerts `
--n monitoring `
---show-labels
+kubectl get pvc generator-storage -n radio-platform
+kubectl describe pvc generator-storage -n radio-platform
 ```
 
-Expected:
+Events should resemble:
 
 ```text
-release=monitoring
+WaitForFirstConsumer
+waiting for first consumer to be created before binding
 ```
 
-Verify rule selector:
-
-```powershell
-kubectl get prometheus `
-monitoring-kube-prometheus-prometheus `
--n monitoring `
--o yaml |
-Select-String "ruleSelector" -Context 0,5
-```
-
----
-
-## Metrics API Not Available
-
-Current platform status:
-
-```text
-kubectl top
-```
-
-returns:
-
-```text
-Metrics API not available
-```
-
-Metrics Server is not currently installed.
-
-Prometheus remains the source of truth for resource monitoring.
+This claim is not currently mounted to the station workers.
 
 ---
 
 # Platform Operational Checklist
 
-Infrastructure:
+## Infrastructure
 
 ```text
-✅ Terraform Applied
-
-✅ VPC Created
-
-✅ EKS Running
-
-✅ Node Ready
+✅ Terraform applied
+✅ VPC created
+✅ EKS cluster running
+✅ Worker nodes ready
+✅ ECR repository available
+✅ S3 bucket available
 ```
 
-Application:
+## Application
 
 ```text
-✅ Image Built
-
-✅ Image Pushed
-
-✅ Namespace Created
-
-✅ Service Account Created
-
-✅ IRSA Verified
-
-✅ Application Running
-
-✅ Uploads Reaching S3
+✅ Namespace created
+✅ Service account created
+✅ IRSA role attached
+✅ Lease RBAC created
+✅ Four station workers deployed
+✅ Station configuration loaded
+✅ Lease holders created
+✅ Lease renewals successful
+✅ S3 uploads successful
+✅ Worker readiness successful
 ```
 
-Observability:
+## Observability
 
 ```text
-✅ Prometheus Running
-
-✅ Grafana Running
-
-✅ ServiceMonitor Working
-
-✅ PrometheusRule Loaded
-
-✅ Metrics Scraped
-
-✅ Dashboard Imported
-
-✅ Health Checks Working
+✅ Prometheus running
+✅ Grafana running
+✅ ServiceMonitor created
+✅ Four workers scraped
+✅ Lease metrics visible
+✅ PrometheusRules loaded
+✅ Health checks passing
+✅ Recording metrics visible
 ```
 
-Alerting:
+## Storage
 
 ```text
-✅ GeneratorPodDown Validated
+✅ S3 is the current durable upload destination
+⚠️ generator-storage is not currently mounted
+⚠️ /app/output is currently container-local
+```
 
-✅ UploadFailuresDetected Validated
+## Remaining Milestones
 
-✅ UploadFailureRateHigh Validated
-
-✅ HighCpuUsage Validated
+```text
+⬜ Graceful Lease release
+⬜ Fencing tokens
+⬜ Persistent-volume-backed station spool
+⬜ AlertManager notifications
+⬜ Real radio stream ingestion
 ```
 
 ---
@@ -988,33 +1041,25 @@ Alerting:
 # Current Version
 
 ```text
-v0.5.7
-
-Features:
-- Prometheus Metrics
-- Grafana Dashboards
-- PrometheusRule Alerting
-- Alert Validation
-- IRSA Authentication
-- Health Endpoints
-- Liveness Probe
-- Readiness Probe
-- Startup Probe
-- Resource Requests & Limits
-- Fault Injection Testing
+v0.7.4
 ```
 
----
+Implemented features:
 
-# Next Development Milestones
-
-1. AlertManager Integration
-2. Incident Response Runbooks
-3. Recording Gap Detector Service
-4. Business Health Metrics
-5. Durable Upload Recovery
-6. Upload Retry Workflows
-7. SLO Monitoring
-8. Metrics Server Deployment
-9. Auto-Provision Dashboard via ConfigMap
-10. Observability-as-Code
+- Kubernetes station worker deployments
+- Kubernetes coordination Leases
+- One Lease per station
+- Lease acquisition
+- Lease renewal
+- Lease owner metrics
+- Lease acquisition metrics
+- Lease renewal metrics
+- Station-specific recording
+- IRSA authentication
+- S3 upload pipeline
+- Prometheus metrics
+- Grafana dashboards
+- Health endpoints
+- Prometheus alerts
+- Pod replacement testing
+- Multi-node EKS operation
