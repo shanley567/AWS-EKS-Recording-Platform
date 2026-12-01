@@ -33,6 +33,14 @@ Future roadmap items include live radio stream ingestion and production-grade me
 - Business-health monitoring using recording freshness metrics
 - Recording-gap detection through controlled fault injection
 - End-to-end alert lifecycle validation and recovery testing
+- Station-specific Kubernetes Lease acquisition
+- Lease renewal every 30 seconds
+- One-owner-per-station validation
+- Kubernetes Lease visibility through `kubectl`
+- Lease acquisition and renewal Prometheus metrics
+- Worker readiness and Lease-loss behavior
+- Prometheus scraping through the `synthetic-generator` Service
+- Pod replacement and Lease reacquisition
 
 ---
 
@@ -283,7 +291,9 @@ stations:
 
 New stations can be onboarded by updating the station configuration and deploying a new container image.
 
-This removes hardcoded station definitions and provides a foundation for a future station registry service.
+This removes hardcoded station definitions and provides a foundation for a future station registry service. 
+
+---
 
 ## Kubernetes Station Leases
 
@@ -294,6 +304,63 @@ station-001  -> station-001-worker
 station-002  -> station-002-worker
 station-003  -> station-003-worker
 station-004  -> station-004-worker
+```
+The Lease manager is implemented in:
+```text
+app/lease_manager.py
+```
+Each worker:
+
+- Loads station configuration.
+- Uses its station ID as the Lease name.
+- Uses a pod-name-based holder identity.
+- Attempts to acquire or take over an expired Lease.
+- Starts recording only after acquisition succeeds.
+- Renews the Lease every 30 seconds.
+- Stops recording if Lease ownership cannot be confirmed.
+- Marks readiness as successful only when it owns the station Lease.
+- The current Lease duration is 60 seconds, with renewal every 30 seconds.
+
+### Lease RBAC
+`kubernetes/lease-rbac.yaml` creates a namespace-scoped `Role` and `RoleBinding`:
+```text
+Role: station-lease-manager
+Namespace: radio-platform
+ServiceAccount: synthetic-generator
+Resource: coordination.k8s.io/leases
+```
+The role permits:
+```text
+get
+list
+watch
+create
+update
+```
+
+### Lease Metrics TODO
+The application exports:
+| Metric |	Description |
+---------------------------------------------
+| lease_acquisition_success_total |	Successful Lease acquisitions |
+| lease_acquisition_failure_total |	Failed or denied Lease acquisition attempts |
+| lease_renewal_total |	Successful Lease renewals |
+| lease_owner |	Current worker owner series for the station |
+---------------------------------------------------------
+Example healthy Prometheus output is one acquisition success and recurring renewal activity for each of the four station workers.
+
+### Lease Ownership Validation
+```powershell
+kubectl get leases -n radio-platform
+
+kubectl get leases -n radio-platform `
+  -o custom-columns="NAME:.metadata.name,HOLDER:.spec.holderIdentity,DURATION:.spec.leaseDurationSeconds,RENEWED:.spec.renewTime"
+  ```
+
+### Failover Behavior
+A replacement pod receives a unique Kubernetes pod name and retries Lease acquisition until it can acquire or take over the station Lease. An expired or released Lease may take approximately 60 seconds to become available to the replacement worker.
+
+This implementation coordinates active ownership. It does not yet implement graceful Lease release or downstream fencing tokens.
 
 ---
 
@@ -414,6 +481,10 @@ The following custom Prometheus metrics are exported:
 | spool_files_pending                | Files awaiting upload                          |
 | spool_oldest_file_age_seconds      | Age of oldest queued file                      |
 | upload_retries_total               | Total upload recovery attempts                 |
+| lease_acquisition_success_total    | Successful station Lease acquisitions |
+| lease_acquisition_failure_total    | Failed or denied station Lease acquisition attempts |
+| lease_renewal_total                | Successful station Lease renewals |
+| lease_owner                        | Whether a station pod reports that it owns the Lease |
 
 Metrics are exposed through:
 
@@ -823,15 +894,18 @@ These findings were discovered through operational testing and fault injection r
 │
 ├── app/
 │   ├── generator.py
+│   ├── lease_manager.py
 │   ├── Dockerfile
 │   ├── requirements.txt
-│   └── stations.yaml
+│   └── stations.local.yaml
 │
 ├── kubernetes/
 │   ├── namespace.yaml
 │   ├── serviceaccount.yaml
-│   ├── deployment.yaml
-│   └── service.yaml
+│   ├── lease-rbac.yaml
+│   ├── station-worker.yaml
+│   ├── service.yaml
+│   └── persistent-volume-claim.yaml
 │
 ├── observability/
 │   ├── dashboards/
