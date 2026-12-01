@@ -30,7 +30,7 @@ spec:
 
         - name: station-worker
 
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
 
           imagePullPolicy: Always
 
@@ -41,6 +41,14 @@ spec:
 
             - name: STATION_ID
               value: station-001
+              
+            - name: LEASES_ENABLED
+              value: "true"
+
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
 
             - name: STATIONS_CONFIG_PATH
               value: /app/stations.yaml
@@ -141,7 +149,7 @@ spec:
 
         - name: station-worker
 
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
 
           imagePullPolicy: Always
 
@@ -152,6 +160,14 @@ spec:
 
             - name: STATION_ID
               value: station-002
+
+            - name: LEASES_ENABLED
+              value: "true"
+
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
 
             - name: STATIONS_CONFIG_PATH
               value: /app/stations.yaml
@@ -252,7 +268,7 @@ spec:
 
         - name: station-worker
 
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
 
           imagePullPolicy: Always
 
@@ -263,6 +279,14 @@ spec:
 
             - name: STATION_ID
               value: station-003
+
+            - name: LEASES_ENABLED
+              value: "true"
+
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
 
             - name: STATIONS_CONFIG_PATH
               value: /app/stations.yaml
@@ -363,7 +387,7 @@ spec:
 
         - name: station-worker
 
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.3
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
 
           imagePullPolicy: Always
 
@@ -374,6 +398,14 @@ spec:
 
             - name: STATION_ID
               value: station-004
+
+            - name: LEASES_ENABLED
+              value: "true"
+
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
 
             - name: STATIONS_CONFIG_PATH
               value: /app/stations.yaml

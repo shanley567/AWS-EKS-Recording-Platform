@@ -10,7 +10,7 @@ metadata:
 
 spec:
   selector:
-    app: synthetic-generator
+    app: station-worker
 
   ports:
     - name: metrics
