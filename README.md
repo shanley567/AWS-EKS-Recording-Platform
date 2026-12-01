@@ -285,6 +285,16 @@ New stations can be onboarded by updating the station configuration and deployin
 
 This removes hardcoded station definitions and provides a foundation for a future station registry service.
 
+## Kubernetes Station Leases
+
+Four station workers use Kubernetes coordination Leases to ensure that only one worker records for a station:
+
+```text
+station-001  -> station-001-worker
+station-002  -> station-002-worker
+station-003  -> station-003-worker
+station-004  -> station-004-worker
+
 ---
 
 # Operational Validation
