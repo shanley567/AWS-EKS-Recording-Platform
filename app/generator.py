@@ -288,7 +288,10 @@ def live():
 
 @app.route("/health/ready")
 def ready():
-    """Report ready only when required Lease ownership is active."""
+    """Stop reporting readiness when draining or not holding the Lease."""
+    if shutdown_requested.is_set():
+        return Response("DRAINING", status=503)
+
     if not lease_ready or lease_lost.is_set():
         return Response("NOT READY", status=503)
 
