@@ -150,10 +150,10 @@ kubectl get svc `
 
 Write-Step "Recent Application Logs"
 
-kubectl logs `
-    deployment/synthetic-generator `
-    -n radio-platform `
-    --tail=25
+kubectl logs deployment/station-001-worker -n radio-platform --tail=10
+kubectl logs deployment/station-002-worker -n radio-platform --tail=10
+kubectl logs deployment/station-003-worker -n radio-platform --tail=10
+kubectl logs deployment/station-004-worker -n radio-platform --tail=10
 
 #------------------------------------------------------------
 # Persistent Storage Verification
