@@ -532,194 +532,375 @@ def renew_lease_loop(lease_manager: LeaseManager) -> None:
 
 
 # ------------------------------------------------------------------
-# Startup and Lease acquisition
+# Shutdown signal handling
 # ------------------------------------------------------------------
 
-logger.info("===================================================")
-logger.info("Synthetic Generator Starting")
-logger.info("Bucket: %s", BUCKET_NAME)
-logger.info("Stations Configured: %s", len(STATIONS))
-logger.info(
-    "Station List: %s",
-    ", ".join(
-        f"{station['id']} ({station['name']})"
-        for station in STATIONS
-    ),
-)
-logger.info("Output Directory: %s", OUTPUT_DIR.absolute())
-logger.info("Metrics Endpoint: http://0.0.0.0:8000/metrics")
-logger.info("Liveness Endpoint: http://0.0.0.0:8000/health/live")
-logger.info("Readiness Endpoint: http://0.0.0.0:8000/health/ready")
-logger.info("Generation Interval: %s seconds", GENERATION_INTERVAL_SECONDS)
-logger.info("===================================================")
+def handle_shutdown(signum, frame):
+    """Mark the worker as draining; cleanup runs in the main thread."""
+    if shutdown_requested.is_set():
+        return
 
-# Start this exactly once so metrics remain available while acquiring a Lease.
-Thread(target=start_web_server, daemon=True).start()
+    logger.info("Shutdown signal received | signal=%s", signum)
+    worker_shutdowns_total.inc()
+    shutdown_requested.set()
 
-lease_manager = None
 
-if LEASES_ENABLED:
-    lease_manager = LeaseManager(STATION_ID, HOLDER_IDENTITY)
+def register_shutdown_handlers():
+    """Register process signals from the main thread."""
+    signal.signal(signal.SIGTERM, handle_shutdown)
+    signal.signal(signal.SIGINT, handle_shutdown)
 
-    while not lease_lost.is_set():
-        logger.info("Attempting lease acquisition | station=%s", STATION_ID)
 
+# ------------------------------------------------------------------
+# Lease renewal
+# ------------------------------------------------------------------
+
+def renew_lease_loop(lease_manager: LeaseManager) -> None:
+    """Renew the Lease every 30 seconds; stop if ownership is uncertain."""
+    global lease_ready
+
+    # A normal shutdown does not stop renewal immediately. The worker keeps
+    # its Lease while it finishes its current generation/upload cycle.
+    while not lease_lost.wait(30):
         try:
-            if lease_manager.acquire():
-                lease_acquisition_success_total.labels(
-                    station=STATION_ID
-                ).inc()
-                lease_owner.labels(
-                    station=STATION_ID,
-                    holder=HOLDER_IDENTITY,
-                ).set(1)
-                lease_ready = True
-                logger.info("Lease acquired | station=%s", STATION_ID)
-                break
+            if not lease_manager.renew():
+                logger.error("Lease ownership lost | station=%s", STATION_ID)
+                lease_ready = False
+                lease_owned.clear()
+                lease_lost.set()
+                shutdown_requested.set()
 
-            lease_acquisition_failure_total.labels(
-                station=STATION_ID
-            ).inc()
-            logger.info(
-                "Lease is held by another worker | station=%s",
-                STATION_ID,
-            )
+                try:
+                    lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
+                except KeyError:
+                    pass
+
+                return
+
+            lease_renewal_total.labels(station=STATION_ID).inc()
+            logger.info("Lease renewed | station=%s", STATION_ID)
 
         except Exception:
-            lease_acquisition_failure_total.labels(
-                station=STATION_ID
-            ).inc()
             logger.exception(
-                "Lease acquisition failed | station=%s",
+                "Lease renewal failed | station=%s",
                 STATION_ID,
             )
+            lease_ready = False
+            lease_owned.clear()
+            lease_lost.set()
+            shutdown_requested.set()
 
-        time.sleep(5)
+            try:
+                lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
+            except KeyError:
+                pass
 
-    if not lease_ready:
-        raise RuntimeError("Worker stopped before acquiring its station Lease")
-
-    Thread(
-        target=renew_lease_loop,
-        args=(lease_manager,),
-        daemon=True,
-    ).start()
-else:
-    logger.warning(
-        "Leases disabled; running without station ownership protection"
-    )
+            return
 
 
 # ------------------------------------------------------------------
-# Main generation loop
+# Worker lifecycle
 # ------------------------------------------------------------------
 
-while not lease_lost.is_set():
-    cycle_start = time.time()
+def run_worker() -> None:
+    """Acquire ownership, run work, and release the Lease on shutdown."""
+    global lease_ready
 
+    # Python only allows signal handlers to be registered from the main
+    # thread, so run_worker() must be called from the main program thread.
+    register_shutdown_handlers()
+
+    logger.info("===================================================")
+    logger.info("Synthetic Generator Starting")
+    logger.info("Bucket: %s", BUCKET_NAME)
+    logger.info("Stations Configured: %s", len(STATIONS))
     logger.info(
-        "Generation cycle started | stations=%s",
-        len(STATIONS),
+        "Station List: %s",
+        ", ".join(
+            f"{station['id']} ({station['name']})"
+            for station in STATIONS
+        ),
     )
+    logger.info("Output Directory: %s", OUTPUT_DIR.absolute())
+    logger.info("Metrics Endpoint: http://0.0.0.0:8000/metrics")
+    logger.info("Liveness Endpoint: http://0.0.0.0:8000/health/live")
+    logger.info("Readiness Endpoint: http://0.0.0.0:8000/health/ready")
+    logger.info("Generation Interval: %s seconds", GENERATION_INTERVAL_SECONDS)
+    logger.info("===================================================")
 
-    for station in STATIONS:
-        # Stop before starting another station if ownership was lost.
-        if lease_lost.is_set():
-            logger.error("Stopping generation because Lease ownership was lost")
-            break
+    # Start the server once so metrics and readiness remain available
+    # during Lease acquisition and while the worker is running.
+    Thread(target=start_web_server, daemon=True).start()
 
-        station_id = station["id"]
-        station_name = station["name"]
-        country = station["country"]
-        genre = station["genre"]
+    lease_manager = None
+    renewal_thread = None
 
-        if not station["enabled"]:
-            logger.info(
-                "Station skipped | station_id=%s enabled=false",
-                station_id,
+    try:
+        # ----------------------------------------------------------
+        # Acquire the Lease before generating any recordings.
+        # ----------------------------------------------------------
+        if LEASES_ENABLED:
+            lease_manager = LeaseManager(STATION_ID, HOLDER_IDENTITY)
+
+            while not shutdown_requested.is_set():
+                logger.info(
+                    "Attempting lease acquisition | station=%s",
+                    STATION_ID,
+                )
+
+                try:
+                    if lease_manager.acquire():
+                        lease_acquisition_success_total.labels(
+                            station=STATION_ID
+                        ).inc()
+
+                        lease_owned.set()
+                        lease_ready = True
+
+                        lease_owner.labels(
+                            station=STATION_ID,
+                            holder=HOLDER_IDENTITY,
+                        ).set(1)
+
+                        logger.info(
+                            "Lease acquired | station=%s",
+                            STATION_ID,
+                        )
+                        break
+
+                    lease_acquisition_failure_total.labels(
+                        station=STATION_ID
+                    ).inc()
+
+                    logger.info(
+                        "Lease is held by another worker | station=%s",
+                        STATION_ID,
+                    )
+
+                except Exception:
+                    lease_acquisition_failure_total.labels(
+                        station=STATION_ID
+                    ).inc()
+
+                    logger.exception(
+                        "Lease acquisition failed | station=%s",
+                        STATION_ID,
+                    )
+
+                # Event.wait() makes the five-second retry delay interruptible
+                # by SIGTERM or SIGINT.
+                shutdown_requested.wait(5)
+
+            # A shutdown during acquisition exits without recording.
+            if shutdown_requested.is_set():
+                return
+
+            if not lease_owned.is_set():
+                raise RuntimeError(
+                    "Worker did not acquire its station Lease"
+                )
+
+            renewal_thread = Thread(
+                target=renew_lease_loop,
+                args=(lease_manager,),
+                daemon=True,
             )
-            continue
+            renewal_thread.start()
 
-        payload = {
-            "station_id": station_id,
-            "station_name": station_name,
-            "country": country,
-            "genre": genre,
-            "timestamp": datetime.now(UTC).isoformat(),
-            "signal_strength": random.randint(80, 100),
-            "status": "SUCCESS",
-        }
-
-        current_timestamp = time.time()
-        latest_recording_timestamp.labels(station=station_id).set(
-            current_timestamp
-        )
-
-        station_dir = OUTPUT_DIR / station_id
-        station_dir.mkdir(parents=True, exist_ok=True)
-
-        filename = station_dir / f"{int(time.time())}.json"
-        with filename.open("w", encoding="utf-8") as file:
-            json.dump(payload, file)
-
-        metadata_file = filename.with_suffix(".metadata.json")
-        create_retry_metadata(metadata_file)
-
-        recordings_generated_total.labels(station=station_id).inc()
-
-        logger.info(
-            "Recording generated | station_id=%s station_name=%s "
-            "country=%s genre=%s file=%s signal_strength=%s",
-            station_id,
-            station_name,
-            country,
-            genre,
-            filename,
-            payload["signal_strength"],
-        )
-
-        if (
-            FAULT_INJECTION_STATION is not None
-            and station_id == FAULT_INJECTION_STATION
-        ):
+        else:
+            # Local development can run all stations without Kubernetes.
+            lease_ready = True
             logger.warning(
-                "Fault injection active | station_id=%s",
-                station_id,
+                "Leases disabled; running without station ownership protection"
             )
-            continue
 
-        logger.info(
-            "Recording queued | station=%s file=%s",
-            station_id,
-            filename,
-        )
+        # ----------------------------------------------------------
+        # Main generation loop.
+        #
+        # A shutdown signal finishes the current cycle, then prevents the
+        # next cycle from starting. Lease renewal remains active until the
+        # finally block begins.
+        # ----------------------------------------------------------
+        while (
+            not shutdown_requested.is_set()
+            and not lease_lost.is_set()
+        ):
+            cycle_start = time.time()
 
-    cycle_duration = round(time.time() - cycle_start, 2)
-    generation_cycle_duration_seconds.observe(cycle_duration)
+            logger.info(
+                "Generation cycle started | stations=%s",
+                len(STATIONS),
+            )
 
-    logger.info(
-        "Generation cycle completed | stations_processed=%s "
-        "duration_seconds=%s",
-        len([station for station in STATIONS if station["enabled"]]),
-        cycle_duration,
-    )
+            for station in STATIONS:
+                # If renewal detects that ownership has been lost, do not
+                # start processing another station.
+                if lease_lost.is_set():
+                    logger.error(
+                        "Stopping generation because Lease ownership was lost"
+                    )
+                    break
 
-    if lease_lost.is_set():
-        break
+                station_id = station["id"]
+                station_name = station["name"]
+                country = station["country"]
+                genre = station["genre"]
 
-    logger.info("Running spool processor")
+                if not station["enabled"]:
+                    logger.info(
+                        "Station skipped | station_id=%s enabled=false",
+                        station_id,
+                    )
+                    continue
 
-    # A Lease-enabled worker handles only its own station's spool files.
-    station_filter = STATION_ID if LEASES_ENABLED else None
-    process_spool(station_filter=station_filter)
+                payload = {
+                    "station_id": station_id,
+                    "station_name": station_name,
+                    "country": country,
+                    "genre": genre,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "signal_strength": random.randint(80, 100),
+                    "status": "SUCCESS",
+                }
 
-    logger.info(
-        "Sleeping before next cycle | sleep_seconds=%s",
-        GENERATION_INTERVAL_SECONDS,
-    )
+                current_timestamp = time.time()
+                latest_recording_timestamp.labels(
+                    station=station_id
+                ).set(current_timestamp)
 
-    # Wake early if the renewal thread reports Lease loss.
-    if lease_lost.wait(GENERATION_INTERVAL_SECONDS):
-        break
+                station_dir = OUTPUT_DIR / station_id
+                station_dir.mkdir(parents=True, exist_ok=True)
 
-logger.warning("Generator stopped | lease_lost=%s", lease_lost.is_set())
+                filename = station_dir / f"{int(time.time())}.json"
+                with filename.open("w", encoding="utf-8") as file:
+                    json.dump(payload, file)
+
+                metadata_file = filename.with_suffix(".metadata.json")
+                create_retry_metadata(metadata_file)
+
+                recordings_generated_total.labels(
+                    station=station_id
+                ).inc()
+
+                logger.info(
+                    "Recording generated | station_id=%s "
+                    "station_name=%s country=%s genre=%s "
+                    "file=%s signal_strength=%s",
+                    station_id,
+                    station_name,
+                    country,
+                    genre,
+                    filename,
+                    payload["signal_strength"],
+                )
+
+                if (
+                    FAULT_INJECTION_STATION is not None
+                    and station_id == FAULT_INJECTION_STATION
+                ):
+                    logger.warning(
+                        "Fault injection active | station_id=%s",
+                        station_id,
+                    )
+                    continue
+
+                logger.info(
+                    "Recording queued | station=%s file=%s",
+                    station_id,
+                    filename,
+                )
+
+            cycle_duration = round(time.time() - cycle_start, 2)
+            generation_cycle_duration_seconds.observe(cycle_duration)
+
+            logger.info(
+                "Generation cycle completed | stations_processed=%s "
+                "duration_seconds=%s",
+                len(
+                    [
+                        station
+                        for station in STATIONS
+                        if station["enabled"]
+                    ]
+                ),
+                cycle_duration,
+            )
+
+            # Don't start upload work after Lease loss. During normal
+            # shutdown, finish this cycle's spool processing before exit.
+            if lease_lost.is_set():
+                break
+
+            logger.info("Running spool processor")
+
+            station_filter = STATION_ID if LEASES_ENABLED else None
+            process_spool(station_filter=station_filter)
+
+            # Finish the current cycle, but don't start another one after
+            # a shutdown request.
+            if shutdown_requested.is_set():
+                break
+
+            logger.info(
+                "Sleeping before next cycle | sleep_seconds=%s",
+                GENERATION_INTERVAL_SECONDS,
+            )
+
+            # SIGTERM or SIGINT wakes this wait immediately.
+            shutdown_requested.wait(GENERATION_INTERVAL_SECONDS)
+
+    finally:
+        # Make readiness fail and stop the renewal loop before releasing.
+        lease_ready = False
+        lease_lost.set()
+
+        if renewal_thread is not None:
+            renewal_thread.join(timeout=10)
+
+            if renewal_thread.is_alive():
+                logger.warning(
+                    "Lease renewal thread did not stop before cleanup timeout"
+                )
+
+        # Release only when this worker had acquired the Lease and still
+        # believes it owns it. If ownership was lost, don't clear another
+        # worker's holder identity.
+        if lease_manager is not None and lease_owned.is_set():
+            try:
+                released = lease_manager.release()
+
+                if released:
+                    lease_release_total.labels(station=STATION_ID).inc()
+                    logger.info("Lease released | station=%s", STATION_ID)
+                else:
+                    lease_release_failure_total.labels(
+                        station=STATION_ID
+                    ).inc()
+                    logger.warning(
+                        "Lease release skipped; worker is no longer holder "
+                        "| station=%s",
+                        STATION_ID,
+                    )
+
+            except Exception:
+                lease_release_failure_total.labels(
+                    station=STATION_ID
+                ).inc()
+                logger.exception(
+                    "Lease release failed | station=%s",
+                    STATION_ID,
+                )
+
+            finally:
+                lease_owned.clear()
+
+                try:
+                    lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
+                except KeyError:
+                    pass
+
+        logger.info("Worker exiting | station=%s", STATION_ID or "ALL")
+
+
+if __name__ == "__main__":
+    run_worker()
