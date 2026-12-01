@@ -256,6 +256,22 @@ for station in STATIONS:
         station=station["id"]
     ).set(initial_timestamp)
 
+worker_shutdowns_total = Counter(
+    "worker_shutdowns_total",
+    "Number of worker shutdown signals handled",
+)
+
+lease_release_total = Counter(
+    "lease_release_total",
+    "Successful station Lease releases",
+    ["station"],
+)
+
+lease_release_failure_total = Counter(
+    "lease_release_failure_total",
+    "Failed station Lease release attempts",
+    ["station"],
+)
 
 # ------------------------------------------------------------------
 # Flask health and metrics endpoints
