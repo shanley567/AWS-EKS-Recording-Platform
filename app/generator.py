@@ -485,6 +485,20 @@ def process_spool(station_filter: str | None = None) -> None:
     spool_files_pending.set(pending_count)
     spool_oldest_file_age_seconds.set(oldest_file_age)
 
+def handle_shutdown(signum, frame):
+    """Mark the worker as draining; cleanup happens in the main thread."""
+    if shutdown_requested.is_set():
+        return
+
+    logger.info("Shutdown signal received | signal=%s", signum)
+    worker_shutdowns_total.inc()
+    shutdown_requested.set()
+
+
+def register_shutdown_handlers():
+    """Register signals while running on Python's main thread."""
+    signal.signal(signal.SIGTERM, handle_shutdown)
+    signal.signal(signal.SIGINT, handle_shutdown)
 
 # ------------------------------------------------------------------
 # Lease renewal
