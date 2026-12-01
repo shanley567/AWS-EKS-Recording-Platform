@@ -130,14 +130,11 @@ Write-Step "Deploy Application"
 
 kubectl apply -f kubernetes/station-worker.yaml
 
-kubectl rollout status `
-    deployment/synthetic-generator `
-    -n radio-platform `
-    --timeout=300s
-
-kubectl get pods `
-    -n radio-platform `
-    -o wide
+kubectl get deployments -n radio-platform
+kubectl rollout status deployment/station-001-worker -n radio-platform --timeout=60s
+kubectl rollout status deployment/station-002-worker -n radio-platform --timeout=60s
+kubectl rollout status deployment/station-003-worker -n radio-platform --timeout=60s
+kubectl rollout status deployment/station-004-worker -n radio-platform --timeout=60s
 
 Write-Step "Deploy Service"
 
