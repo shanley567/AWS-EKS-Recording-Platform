@@ -21,6 +21,19 @@ from prometheus_client import (
 
 from lease_manager import LeaseManager
 
+import signal
+from threading import Event, Thread
+
+# Set when SIGTERM or SIGINT asks this process to shut down.
+shutdown_requested = Event()
+
+# Set while this process believes it owns its station Lease.
+lease_owned = Event()
+
+# Keep your existing lease_lost event and lease_ready state.
+lease_lost = Event()
+lease_ready = not LEASES_ENABLED
+
 
 # ------------------------------------------------------------------
 # Configuration
