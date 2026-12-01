@@ -3638,9 +3638,10 @@
               "transformations": []
             }
           },
-          "description": "A value of 1 means Prometheus can scrape the target; 0 means the target is down or unreachable.",
+          "description": "",
           "id": 42,
           "links": [],
+          "subtitle": "1 - Prometheus can scrape the target;\n0 - Target is down or unreachable.",
           "title": "Worker Metrics Targets:",
           "vizConfig": {
             "group": "timeseries",
@@ -5234,7 +5235,7 @@
     "preload": false,
     "tags": [],
     "timeSettings": {
-      "autoRefresh": "",
+      "autoRefresh": "10s",
       "autoRefreshIntervals": [
         "5s",
         "10s",
