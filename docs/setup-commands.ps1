@@ -338,30 +338,30 @@ kubectl get prometheusrule `
     -n monitoring `
     --show-labels
 
-# ------------------------------------------------------------
-# Grafana Password
-# ------------------------------------------------------------
+# # ------------------------------------------------------------
+# # Grafana Password
+# # ------------------------------------------------------------
 
-Write-Step "Grafana Credentials"
+# Write-Step "Grafana Credentials"
 
-$GrafanaPassword = (
-    kubectl get secret monitoring-grafana `
-        -n monitoring `
-        -o jsonpath="{.data.admin-password}"
-)
+# $GrafanaPassword = (
+#     kubectl get secret monitoring-grafana `
+#         -n monitoring `
+#         -o jsonpath="{.data.admin-password}"
+# )
 
-if ($GrafanaPassword) {
-    $GrafanaPassword = [System.Text.Encoding]::UTF8.GetString(
-        [System.Convert]::FromBase64String($GrafanaPassword)
-    )
+# if ($GrafanaPassword) {
+#     $GrafanaPassword = [System.Text.Encoding]::UTF8.GetString(
+#         [System.Convert]::FromBase64String($GrafanaPassword)
+#     )
 
-    Write-Host ""
-    Write-Host "Grafana password is available in the monitoring-grafana secret." -ForegroundColor Yellow
-    Write-Host "Username: admin" -ForegroundColor Green
-}
-else {
-    Write-Host "Could not read the Grafana admin password." -ForegroundColor Red
-}
+#     Write-Host ""
+#     Write-Host "Grafana password is available in the monitoring-grafana secret." -ForegroundColor Yellow
+#     Write-Host "Username: admin" -ForegroundColor Green
+# }
+# else {
+#     Write-Host "Could not read the Grafana admin password." -ForegroundColor Red
+# }
 
 # ------------------------------------------------------------
 # Platform Verification
