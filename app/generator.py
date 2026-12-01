@@ -508,7 +508,7 @@ def register_shutdown_handlers():
 # ------------------------------------------------------------------
 
 def renew_lease_loop(lease_manager: LeaseManager) -> None:
-    """Renew the worker's Lease every 30 seconds; stop on uncertainty."""
+    """Renew every 30 seconds; stop the worker if ownership is uncertain."""
     global lease_ready
 
     while not lease_lost.wait(30):
@@ -516,7 +516,9 @@ def renew_lease_loop(lease_manager: LeaseManager) -> None:
             if not lease_manager.renew():
                 logger.error("Lease ownership lost | station=%s", STATION_ID)
                 lease_ready = False
+                lease_owned.clear()
                 lease_lost.set()
+                shutdown_requested.set()
                 lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
                 return
 
@@ -529,7 +531,9 @@ def renew_lease_loop(lease_manager: LeaseManager) -> None:
                 STATION_ID,
             )
             lease_ready = False
+            lease_owned.clear()
             lease_lost.set()
+            shutdown_requested.set()
             lease_owner.remove(STATION_ID, HOLDER_IDENTITY)
             return
 
