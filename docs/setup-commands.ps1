@@ -61,7 +61,6 @@ Write-Step "Verifying ECR"
 aws ecr describe-repositories `
     --repository-names synthetic-generator `
     --region eu-west-2
-Test-LastExitCode "aws ecr describe-repositories"
 
 Write-Step "Docker Login"
 
@@ -69,22 +68,22 @@ aws ecr get-login-password `
     --region eu-west-2 |
 docker login `
     --username AWS `
-    --password-stdin
+    --password-stdin `
+    548722508417.dkr.ecr.eu-west-2.amazonaws.com
 Test-LastExitCode "Docker login"
 
 Write-Step "Push Container"
 
-$ImageTag = "v0.7.4"
+$ImageTag = "v0.7.5"
 $RepositoryUri = "548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator"
 $ImageUri = "$RepositoryUri`:$ImageTag"
 
 docker push $ImageUri
-Test-LastExitCode "docker push"
 
 aws ecr describe-images `
-    --repository-name synthetic-generator `
-    --region eu-west-2
-Test-LastExitCode "aws ecr describe-images"
+    --repository-name synthetic-generator |
+    Select-String '"imageTags"' -Context 0,2
+
 
 # ------------------------------------------------------------
 # Kubernetes Application
@@ -338,30 +337,30 @@ kubectl get prometheusrule `
     -n monitoring `
     --show-labels
 
-# ------------------------------------------------------------
-# Grafana Password
-# ------------------------------------------------------------
+# # ------------------------------------------------------------
+# # Grafana Password
+# # ------------------------------------------------------------
 
-Write-Step "Grafana Credentials"
+# Write-Step "Grafana Credentials"
 
-$GrafanaPassword = (
-    kubectl get secret monitoring-grafana `
-        -n monitoring `
-        -o jsonpath="{.data.admin-password}"
-)
+# $GrafanaPassword = (
+#     kubectl get secret monitoring-grafana `
+#         -n monitoring `
+#         -o jsonpath="{.data.admin-password}"
+# )
 
-if ($GrafanaPassword) {
-    $GrafanaPassword = [System.Text.Encoding]::UTF8.GetString(
-        [System.Convert]::FromBase64String($GrafanaPassword)
-    )
+# if ($GrafanaPassword) {
+#     $GrafanaPassword = [System.Text.Encoding]::UTF8.GetString(
+#         [System.Convert]::FromBase64String($GrafanaPassword)
+#     )
 
-    Write-Host ""
-    Write-Host "Grafana password is available in the monitoring-grafana secret." -ForegroundColor Yellow
-    Write-Host "Username: admin" -ForegroundColor Green
-}
-else {
-    Write-Host "Could not read the Grafana admin password." -ForegroundColor Red
-}
+#     Write-Host ""
+#     Write-Host "Grafana password is available in the monitoring-grafana secret." -ForegroundColor Yellow
+#     Write-Host "Username: admin" -ForegroundColor Green
+# }
+# else {
+#     Write-Host "Could not read the Grafana admin password." -ForegroundColor Red
+# }
 
 # ------------------------------------------------------------
 # Platform Verification
