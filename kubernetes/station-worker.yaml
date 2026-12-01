@@ -8,6 +8,11 @@ metadata:
 spec:
   replicas: 1
 
+  # Stop the old single-owner worker before creating its replacement.
+  # This frees node pod capacity and allows Lease handoff.
+  strategy:
+    type: Recreate
+
   selector:
     matchLabels:
       app: station-worker
@@ -31,7 +36,7 @@ spec:
 
         - name: station-worker
 
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.5
 
           imagePullPolicy: Always
 
@@ -128,6 +133,11 @@ metadata:
 spec:
   replicas: 1
 
+  # Stop the old single-owner worker before creating its replacement.
+  # This frees node pod capacity and allows Lease handoff.
+  strategy:
+    type: Recreate
+
   selector:
     matchLabels:
       app: station-worker
@@ -151,7 +161,7 @@ spec:
 
         - name: station-worker
 
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.5
 
           imagePullPolicy: Always
 
@@ -248,6 +258,11 @@ metadata:
 spec:
   replicas: 1
 
+  # Stop the old single-owner worker before creating its replacement.
+  # This frees node pod capacity and allows Lease handoff.
+  strategy:
+    type: Recreate
+
   selector:
     matchLabels:
       app: station-worker
@@ -271,7 +286,7 @@ spec:
 
         - name: station-worker
 
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.5
 
           imagePullPolicy: Always
 
@@ -368,6 +383,11 @@ metadata:
 spec:
   replicas: 1
 
+  # Stop the old single-owner worker before creating its replacement.
+  # This frees node pod capacity and allows Lease handoff.
+  strategy:
+    type: Recreate
+
   selector:
     matchLabels:
       app: station-worker
@@ -391,7 +411,7 @@ spec:
 
         - name: station-worker
 
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.4
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.7.5
 
           imagePullPolicy: Always
 
