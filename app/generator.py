@@ -24,17 +24,6 @@ from lease_manager import LeaseManager
 import signal
 from threading import Event, Thread
 
-# Set when SIGTERM or SIGINT asks this process to shut down.
-shutdown_requested = Event()
-
-# Set while this process believes it owns its station Lease.
-lease_owned = Event()
-
-# Keep your existing lease_lost event and lease_ready state.
-lease_lost = Event()
-lease_ready = not LEASES_ENABLED
-
-
 # ------------------------------------------------------------------
 # Configuration
 # ------------------------------------------------------------------
@@ -64,7 +53,14 @@ STATION_ID = os.getenv("STATION_ID")
 
 # Kubernetes workers should set this to "true".
 # Local development defaults to the existing all-stations mode.
+
 LEASES_ENABLED = os.getenv("LEASES_ENABLED", "false").lower() == "true"
+
+# Shutdown and Lease state. Define these only after LEASES_ENABLED exists.
+shutdown_requested = Event()
+lease_owned = Event()
+lease_lost = Event()
+lease_ready = not LEASES_ENABLED
 
 POD_NAME = os.getenv("POD_NAME", socket.gethostname())
 HOLDER_IDENTITY = (
@@ -72,9 +68,6 @@ HOLDER_IDENTITY = (
     if STATION_ID
     else None
 )
-
-lease_lost = Event()
-lease_ready = not LEASES_ENABLED
 
 FAULT_INJECTION_STATION = os.getenv("FAULT_INJECTION_STATION")
 
