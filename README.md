@@ -63,14 +63,18 @@ Future roadmap items include live radio stream ingestion and production-grade me
 | AWS infrastructure provisioned with Terraform                    | ✅ Implemented |
 | Amazon EKS cluster and managed node group                        | ✅ Implemented |
 | Containerized Python synthetic generator                         | ✅ Implemented |
-| Kubernetes deployment and IRSA workload identity                 | ✅ Implemented |
+| Kubernetes deployments and IRSA workload identity                | ✅ Implemented |
 | Synthetic data uploaded to Amazon S3                             | ✅ Implemented |
+| Four dedicated station worker deployments                        | ✅ Implemented |
+| Kubernetes Lease coordination for stations                       | ✅ Implemented |
+| Lease RBAC for the station workers                               | ✅ Implemented |
+| Acquisition, renewal, and metric reporting                       | ✅ Implemented |
 | Configuration-driven station onboarding (image rebuild required) | ✅ Implemented |
 | Terraform validation in GitHub Actions                           | ✅ Implemented |
 | Docker build validation in GitHub Actions                        | ✅ Implemented |
 | Prometheus application metrics                                   | ✅ Implemented |
 | Grafana operational dashboards                                   | ✅ Implemented |
-| Kubernetes liveness, readiness, and startup probes               | ✅ Implemented |
+| Kubernetes liveness and readiness probes                         | ✅ Implemented |
 | Non-root container execution                                     | ✅ Implemented |
 | Operational runbooks                                             | ✅ Implemented |
 | Disaster recovery validation                                     | ✅ Implemented |
@@ -82,16 +86,17 @@ Future roadmap items include live radio stream ingestion and production-grade me
 | Recording gap detection alerting                                 | ✅ Implemented |
 | Recording gap fault-injection validation                         | ✅ Implemented |
 | Business-health dashboards                                       | ✅ Implemented |
-| AlertManager integration                                         | 🚧 In Progress |
-| Persistent volume backed upload spool                            | ✅ Implemented |
 | Upload retry workflows                                           | ✅ Implemented |
 | Recovery backlog monitoring                                      | ✅ Implemented |
 | Spool health dashboards                                          | ✅ Implemented |
-| Recording freshness SLA monitoring                               | ✅ Implemented |
 | Cluster health dashboards                                        | ✅ Implemented |
 | Multi-node EKS cluster validation                                | ✅ Implemented |
+| Persistent volume backed upload spool                            | Planned        |
+| AlertManager integration                                         | Planned        |
 | Dedicated recording-gap detection service                        | Planned        |
-| Real radio stream recording                                      | Planned        |
+| Live radio stream recording                                      | Planned        |
+| Graceful Lease release                                           | Planned        |
+| Fencing tokens                                                   | Planned        |
 
 The platform has been successfully destroyed and recreated using Terraform and operational runbooks, validating that infrastructure and deployment processes are reproducible and recoverable.
 
