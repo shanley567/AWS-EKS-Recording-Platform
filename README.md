@@ -646,6 +646,7 @@ Implemented controls include:
 | v0.7.1 | Cluster-health dashboards |
 | v0.7.4 | Four station workers, Kubernetes Leases and Lease metrics |
 | v0.7.5 | Graceful shutdowns enabled |
+| v0.8.0 | Split generator file into seperate modules  |
 
 ---
 
