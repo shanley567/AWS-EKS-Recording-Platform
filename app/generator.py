@@ -155,50 +155,6 @@ if LEASES_ENABLED and not STATION_ID:
 s3 = boto3.client("s3")
 
 # ------------------------------------------------------------------
-# Flask health and metrics endpoints
-# ------------------------------------------------------------------
-
-app = Flask(__name__)
-
-
-@app.route("/health/live")
-def live():
-    """Report that the process is running."""
-    return Response("OK", status=200)
-
-
-@app.route("/health/ready")
-def ready():
-    """Stop reporting readiness when draining or not holding the Lease."""
-    if shutdown_requested.is_set():
-        return Response("DRAINING", status=503)
-
-    if not lease_ready or lease_lost.is_set():
-        return Response("NOT READY", status=503)
-
-    return Response("READY", status=200)
-
-
-@app.route("/metrics")
-def metrics():
-    """Expose Prometheus metrics."""
-    return Response(
-        generate_latest(),
-        mimetype=CONTENT_TYPE_LATEST,
-    )
-
-
-def start_web_server():
-    """Start the Flask health and metrics server."""
-    app.run(
-        host="0.0.0.0",
-        port=8000,
-        debug=False,
-        use_reloader=False,
-    )
-
-
-# ------------------------------------------------------------------
 # Recording and upload helpers
 # ------------------------------------------------------------------
 
