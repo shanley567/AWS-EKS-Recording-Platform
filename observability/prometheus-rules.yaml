@@ -172,3 +172,21 @@ spec:
               Station {{ $labels.station }}
               has not successfully uploaded a recording
               for more than two minutes.
+
+        - alert: StationLeaseTakeover
+          expr: increase(lease_takeover_total[10m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Station Lease ownership generation advanced"
+            description: "A station worker acquired a newer Lease generation."
+
+        - alert: StationStaleWorkerRejected
+          expr: increase(lease_stale_rejection_total[10m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Stale station worker work was rejected"
+            description: "A worker could not confirm its current Lease ownership."

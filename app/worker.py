@@ -5,6 +5,8 @@ import signal
 import time
 from threading import Thread
 
+import recordings
+import runtime_state
 from config import (
     AppConfig,
     load_config,
@@ -18,13 +20,13 @@ from metrics import (
     lease_acquisition_failure_total,
     lease_acquisition_success_total,
     lease_owner,
+    lease_ownership_generation,
     lease_release_failure_total,
     lease_release_total,
     lease_renewal_total,
+    lease_takeover_total,
     worker_shutdowns_total,
 )
-import recordings
-import runtime_state
 
 
 logger = logging.getLogger(__name__)
@@ -66,8 +68,10 @@ def renew_lease_loop(
         try:
             if not lease_manager.renew():
                 logger.error(
-                    "Lease ownership lost | station=%s",
+                    "Lease ownership lost "
+                    "| station=%s generation=%s",
                     station_id,
+                    lease_manager.generation,
                 )
 
                 runtime_state.lease_ready = False
@@ -83,7 +87,11 @@ def renew_lease_loop(
                 return
 
             lease_renewal_total.labels(station=station_id).inc()
-            logger.info("Lease renewed | station=%s", station_id)
+            logger.info(
+                "Lease renewed | station=%s generation=%s",
+                station_id,
+                lease_manager.generation,
+            )
 
         except Exception:
             logger.exception(
@@ -91,8 +99,7 @@ def renew_lease_loop(
                 station_id,
             )
 
-            # Fail closed: the worker stops if it cannot establish that its
-            # Lease remains valid.
+            # Fail closed if Kubernetes cannot confirm a successful renewal.
             runtime_state.lease_ready = False
             runtime_state.lease_owned.clear()
             runtime_state.lease_lost.set()
@@ -110,7 +117,7 @@ def acquire_lease(
     lease_manager: LeaseManager,
     config: AppConfig,
 ) -> bool:
-    """Wait for this worker to acquire its station Lease or receive shutdown."""
+    """Wait for Lease ownership or stop when shutdown is requested."""
     station_id = config.station_id
     holder_identity = config.holder_identity
 
@@ -129,12 +136,32 @@ def acquire_lease(
                 runtime_state.lease_owned.set()
                 runtime_state.lease_ready = True
 
+                lease_ownership_generation.labels(
+                    station=station_id
+                ).set(lease_manager.generation)
+
                 lease_owner.labels(
                     station=station_id,
                     holder=holder_identity,
                 ).set(1)
 
-                logger.info("Lease acquired | station=%s", station_id)
+                if lease_manager.takeover_occurred:
+                    lease_takeover_total.labels(
+                        station=station_id
+                    ).inc()
+
+                    logger.warning(
+                        "Lease takeover completed "
+                        "| station=%s generation=%s",
+                        station_id,
+                        lease_manager.generation,
+                    )
+
+                logger.info(
+                    "Lease acquired | station=%s generation=%s",
+                    station_id,
+                    lease_manager.generation,
+                )
                 return True
 
             lease_acquisition_failure_total.labels(
@@ -156,7 +183,7 @@ def acquire_lease(
                 station_id,
             )
 
-        # The wait is interruptible by SIGTERM/SIGINT.
+        # Event.wait() makes the retry delay interruptible by SIGTERM/SIGINT.
         runtime_state.shutdown_requested.wait(5)
 
     return False
@@ -183,12 +210,14 @@ def run_worker() -> None:
         ),
     )
     logger.info("Output Directory: %s", config.output_dir.absolute())
-    logger.info("Generation Interval: %s seconds",
-                config.generation_interval_seconds)
+    logger.info(
+        "Generation Interval: %s seconds",
+        config.generation_interval_seconds,
+    )
 
     register_shutdown_handlers()
 
-    # Start health and metrics endpoints while Lease acquisition is pending.
+    # Keep health and metrics available while acquiring the Lease.
     Thread(target=start_web_server, daemon=True).start()
 
     s3_client = recordings.create_s3_client()
@@ -244,16 +273,17 @@ def run_worker() -> None:
                     )
                     continue
 
-                recordings.create_recording(
+                recording_path = recordings.create_recording(
                     station=station,
                     config=config,
-                    s3_client=s3_client,
+                    lease_manager=lease_manager,
                 )
 
-                if (
-                    config.fault_injection_station
-                    and station["id"] == config.fault_injection_station
-                ):
+                if recording_path is None:
+                    # The ownership check fenced this worker.
+                    break
+
+                if station["id"] == config.fault_injection_station:
                     logger.warning(
                         "Fault injection active | station_id=%s",
                         station["id"],
@@ -277,6 +307,7 @@ def run_worker() -> None:
             recordings.process_spool(
                 config=config,
                 s3_client=s3_client,
+                lease_manager=lease_manager,
                 station_filter=station_filter,
             )
 
@@ -292,8 +323,7 @@ def run_worker() -> None:
             )
 
     finally:
-        # Mark the process not-ready and stop the renewal thread before
-        # attempting to release the Lease.
+        # Mark the pod not-ready before stopping renewal and releasing ownership.
         runtime_state.lease_ready = False
         runtime_state.lease_lost.set()
 
@@ -305,8 +335,6 @@ def run_worker() -> None:
                     "Lease renewal thread did not stop before cleanup timeout"
                 )
 
-        # Release only if this worker acquired the Lease and still believes
-        # it owns it. LeaseManager.release() verifies the holder identity.
         if (
             lease_manager is not None
             and runtime_state.lease_owned.is_set()

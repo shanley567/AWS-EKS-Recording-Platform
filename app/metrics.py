@@ -83,6 +83,24 @@ lease_owner = Gauge(
     ["station", "holder"],
 )
 
+lease_ownership_generation = Gauge(
+    "lease_ownership_generation",
+    "Ownership generation held by this station worker",
+    ["station"],
+)
+
+lease_takeover_total = Counter(
+    "lease_takeover_total",
+    "Successful Lease acquisitions that advanced the generation",
+    ["station"],
+)
+
+lease_stale_rejection_total = Counter(
+    "lease_stale_rejection_total",
+    "Work rejected because Lease ownership was stale or uncertain",
+    ["station", "reason"],
+)
+
 worker_shutdowns_total = Counter(
     "worker_shutdowns_total",
     "Number of worker shutdown signals handled",

@@ -7,11 +7,13 @@ import random
 import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
 
 import boto3
 
 import runtime_state
 from config import AppConfig
+from lease_manager import LeaseManager
 from metrics import (
     latest_recording_timestamp,
     latest_successful_upload_timestamp,
@@ -23,6 +25,7 @@ from metrics import (
     upload_duration_seconds,
     upload_retries_total,
 )
+from ownership import require_current_owner
 
 
 logger = logging.getLogger(__name__)
@@ -31,18 +34,33 @@ logger = logging.getLogger(__name__)
 def create_recording(
     station: dict,
     config: AppConfig,
-    s3_client,
-) -> Path:
-    """Write one synthetic recording and its retry metadata to the spool."""
+    lease_manager: LeaseManager | None,
+) -> Path | None:
+    """Write one recording and retry sidecar, or return None if fenced."""
+    if not require_current_owner(
+        config,
+        lease_manager,
+        reason="pre_recording",
+    ):
+        return None
+
     station_id = station["id"]
     now = datetime.now(UTC)
 
+    generation = (
+        lease_manager.generation
+        if config.leases_enabled and lease_manager is not None
+        else None
+    )
+
     payload = {
+        "schema_version": 2,
         "station_id": station_id,
         "station_name": station["name"],
         "country": station["country"],
         "genre": station["genre"],
         "timestamp": now.isoformat(),
+        "ownership_generation": generation,
         "signal_strength": random.randint(80, 100),
         "status": "SUCCESS",
     }
@@ -50,36 +68,44 @@ def create_recording(
     station_dir = config.output_dir / station_id
     station_dir.mkdir(parents=True, exist_ok=True)
 
-    # Epoch seconds match the existing S3 object naming convention.
-    recording_path = station_dir / f"{int(time.time())}.json"
+    # Nanosecond timestamp plus generation avoids same-second file collisions.
+    filename = f"{time.time_ns()}-g{generation if generation is not None else 0}.json"
+    recording_path = station_dir / filename
 
     with recording_path.open("w", encoding="utf-8") as file:
-        json.dump(payload, file)
+        json.dump(payload, file, indent=2)
 
     metadata_path = recording_path.with_suffix(".metadata.json")
-    create_retry_metadata(metadata_path)
+    create_retry_metadata(
+        metadata_path,
+        ownership_generation=generation,
+    )
 
     recordings_generated_total.labels(station=station_id).inc()
     latest_recording_timestamp.labels(station=station_id).set(time.time())
 
     logger.info(
-        "Recording generated | station=%s file=%s signal_strength=%s",
+        "Recording generated | station=%s generation=%s file=%s",
         station_id,
+        generation,
         recording_path,
-        payload["signal_strength"],
     )
 
     return recording_path
 
 
-def create_retry_metadata(metadata_path: Path) -> None:
-    """Create retry metadata alongside a newly generated recording."""
+def create_retry_metadata(
+    metadata_path: Path,
+    ownership_generation: int | None,
+) -> None:
+    """Create retry metadata and preserve the generation that created it."""
     now = datetime.now(timezone.utc).isoformat()
 
     metadata = {
         "retry_count": 0,
         "created_at": now,
         "next_attempt": now,
+        "ownership_generation": ownership_generation,
     }
 
     metadata_path.write_text(
@@ -114,7 +140,6 @@ def should_retry(metadata_path: Path) -> bool:
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     next_attempt = datetime.fromisoformat(metadata["next_attempt"])
 
-    # Handle older metadata timestamps that have no timezone offset.
     if next_attempt.tzinfo is None:
         next_attempt = next_attempt.replace(tzinfo=timezone.utc)
 
@@ -147,13 +172,49 @@ def update_retry_metadata(metadata_path: Path) -> None:
         )
 
 
+def _read_ownership_generation(metadata_path: Path) -> int | None:
+    """Read the recorded generation; missing or invalid values return None."""
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        value = metadata.get("ownership_generation")
+        return value if isinstance(value, int) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def quarantine_stale_spool_file(
+    file_path: Path,
+    metadata_path: Path,
+) -> None:
+    """Move a stale spool item into a unique quarantine filename."""
+    quarantine_dir = file_path.parents[1] / "_stale"
+    quarantine_dir.mkdir(parents=True, exist_ok=True)
+
+    suffix = uuid4().hex
+    stale_recording = quarantine_dir / f"{file_path.stem}-{suffix}.json"
+    stale_metadata = quarantine_dir / f"{file_path.stem}-{suffix}.metadata.json"
+
+    if file_path.exists():
+        file_path.replace(stale_recording)
+
+    if metadata_path.exists():
+        metadata_path.replace(stale_metadata)
+
+    logger.warning(
+        "Quarantined stale spool item | recording=%s metadata=%s",
+        stale_recording,
+        stale_metadata,
+    )
+
+
 def upload_file(
     filepath: Path,
     station: str,
     config: AppConfig,
     s3_client,
+    ownership_generation: int | None,
 ) -> None:
-    """Upload a recording under a station/date-partitioned S3 key."""
+    """Upload a recording with its ownership generation in S3 metadata."""
     current_time = datetime.now(UTC)
     object_key = (
         f"{station}/"
@@ -161,28 +222,46 @@ def upload_file(
         f"{filepath.name}"
     )
 
+    extra_args = None
+    if ownership_generation is not None:
+        extra_args = {
+            "Metadata": {
+                "ownership-generation": str(ownership_generation),
+            }
+        }
+
     logger.info(
-        "Uploading file | station=%s bucket=%s key=%s",
+        "Uploading file | station=%s generation=%s bucket=%s key=%s",
         station,
+        ownership_generation,
         config.bucket_name,
         object_key,
     )
 
     upload_start = time.time()
 
-    s3_client.upload_file(
-        str(filepath),
-        config.bucket_name,
-        object_key,
-    )
+    if extra_args is None:
+        s3_client.upload_file(
+            str(filepath),
+            config.bucket_name,
+            object_key,
+        )
+    else:
+        s3_client.upload_file(
+            str(filepath),
+            config.bucket_name,
+            object_key,
+            ExtraArgs=extra_args,
+        )
 
     upload_duration_seconds.labels(station=station).observe(
         time.time() - upload_start
     )
 
     logger.info(
-        "Upload successful | station=%s key=%s",
+        "Upload successful | station=%s generation=%s key=%s",
         station,
+        ownership_generation,
         object_key,
     )
 
@@ -190,9 +269,10 @@ def upload_file(
 def process_spool(
     config: AppConfig,
     s3_client,
+    lease_manager: LeaseManager | None,
     station_filter: str | None = None,
 ) -> None:
-    """Upload retry-eligible spool items, optionally for one station."""
+    """Upload eligible spool files, rejecting mismatched Lease generations."""
     pending_count = 0
     oldest_file_age = 0
 
@@ -202,6 +282,10 @@ def process_spool(
         if runtime_state.lease_lost.is_set():
             logger.error("Stopping spool processing because Lease was lost")
             break
+
+        # Do not recursively re-process quarantined recordings.
+        if "_stale" in file_path.parts:
+            continue
 
         if file_path.name.endswith(".metadata.json"):
             continue
@@ -222,6 +306,28 @@ def process_spool(
         file_age = time.time() - file_path.stat().st_mtime
         oldest_file_age = max(oldest_file_age, file_age)
 
+        queued_generation = _read_ownership_generation(metadata_path)
+
+        if config.leases_enabled:
+            current_generation = (
+                lease_manager.generation
+                if lease_manager is not None
+                else None
+            )
+
+            # Existing queued items without a generation are not trusted in
+            # Lease mode. Quarantine them for manual review.
+            if queued_generation != current_generation:
+                quarantine_stale_spool_file(file_path, metadata_path)
+                continue
+
+            if not require_current_owner(
+                config,
+                lease_manager,
+                reason="pre_upload",
+            ):
+                break
+
         try:
             if not should_retry(metadata_path):
                 continue
@@ -231,6 +337,7 @@ def process_spool(
                 station=station,
                 config=config,
                 s3_client=s3_client,
+                ownership_generation=queued_generation,
             )
 
             s3_upload_success_total.labels(station=station).inc()
@@ -238,7 +345,7 @@ def process_spool(
                 station=station
             ).set(time.time())
 
-            # Remove the recording only after S3 confirms the upload.
+            # The S3 write succeeded; now remove the local spool copy.
             file_path.unlink()
             metadata_path.unlink()
 
@@ -271,5 +378,5 @@ def process_spool(
 
 
 def create_s3_client():
-    """Create an S3 client using the normal boto3 credential chain."""
+    """Create an S3 client using boto3's normal credential chain."""
     return boto3.client("s3")
