@@ -709,3 +709,42 @@ Implemented controls include:
 - Stale-owner rejection
 - Recording write validation
 - S3 fencing metadata
+
+# Interview Notes
+We discussed the current project state and identified the following areas for architectural evolution.
+
+## 1. NAT Gateway Cost and Streaming Traffic
+NAT gateways are useful for small prototypes and low-volume workloads, but they are not always cost-effective for data-heavy streaming or continuous object delivery.
+
+The project will evolve toward an S3 Gateway Endpoint for private S3 access. This reduces the need for S3 traffic to leave the VPC and traverse the NAT gateway.
+
+This was not included in the original design because endpoint restrictions, route-table association, IAM policy interactions, and bucket-policy enforcement add complexity. It is now a planned cost and network optimization.
+
+Benefits for the project include:
+
+- **Reducing NAT Gateway data-processing charges**
+- Keeping S3 traffic within AWS private networking
+- Reducing public and NAT-egress exposure
+- Establishing an endpoint-based bucket-access boundary
+- Improving the project’s cost observability
+- Providing a practical AWS networking optimisation exercise
+- Supporting private-cluster design patterns
+- Reducing reliance on Internet Gateway/NAT paths for S3 uploads
+- Separating network security from application IAM permissions
+- Creating measurable before-and-after cost validation
+## 2. Secondary Station Stream Failover
+A station can lose its primary signal. The platform should be able to ingest a secondary stream for the same station until the original stream recovers.
+
+The secondary stream should be marked as a fallback source rather than replacing the original station identity.
+
+Recorded segments from both streams should be reconciled after delivery:
+
+Compare overlapping time ranges
+Identify sequence gaps
+Remove duplicate or overlapping segments
+Preserve the original stream when both sources agree
+Prefer the original stream after recovery
+Retain metadata about source, overlap, and replacement decisions
+Surface unresolved gaps through recording-gap metrics
+Avoid silently discarding partially differing segments
+This improves recording availability, but it introduces ordering, overlap detection, deduplication, and source-authority decisions. It is therefore a later platform feature rather than part of the initial recording manifest or Lease implementation.
