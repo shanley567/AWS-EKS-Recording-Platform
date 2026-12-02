@@ -60,7 +60,8 @@ Write-Step "Verifying ECR"
 
 aws ecr describe-repositories `
     --repository-names synthetic-generator `
-    --region eu-west-2
+    --region eu-west-2|
+    Select-String '"repositories"' -Context 0,12
 
 Write-Step "Docker Login"
 
@@ -74,7 +75,7 @@ Test-LastExitCode "Docker login"
 
 Write-Step "Push Container"
 
-$ImageTag = "v0.8.0"
+$ImageTag = "v0.8.1"
 $RepositoryUri = "548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator"
 $ImageUri = "$RepositoryUri`:$ImageTag"
 
@@ -279,9 +280,9 @@ else {
 Write-Step "Verify S3 Uploads"
 
 aws s3 ls `
-    s3://jsp-radio-recordings-bucket-2026-demo/ `
+    s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
     --recursive |
-    Select-Object -Last 10
+    Select-Object -Last 2
 Test-LastExitCode "List S3 objects"
 
 # ------------------------------------------------------------
@@ -329,8 +330,13 @@ Test-LastExitCode "Deploy ServiceMonitor"
 kubectl apply -f observability/prometheus-rules.yaml
 Test-LastExitCode "Deploy PrometheusRules"
 
+Write-Host ""
+
 kubectl get servicemonitors -A
+Write-Host ""
+
 kubectl get prometheusrules -A
+Write-Host ""
 
 kubectl get prometheusrule `
     radio-platform-alerts `
