@@ -56,12 +56,6 @@ STATION_ID = os.getenv("STATION_ID")
 
 LEASES_ENABLED = os.getenv("LEASES_ENABLED", "false").lower() == "true"
 
-# Shutdown and Lease state. Define these only after LEASES_ENABLED exists.
-shutdown_requested = Event()
-lease_owned = Event()
-lease_lost = Event()
-lease_ready = not LEASES_ENABLED
-
 POD_NAME = os.getenv("POD_NAME", socket.gethostname())
 HOLDER_IDENTITY = (
     f"{STATION_ID}-worker-{POD_NAME}"
