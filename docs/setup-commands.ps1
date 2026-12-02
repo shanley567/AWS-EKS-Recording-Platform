@@ -279,11 +279,31 @@ else {
 
 Write-Step "Verify S3 Uploads"
 
+Write-Host ""
 aws s3 ls `
-    s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
-    --recursive |
-    Select-Object -Last 2
+s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
+--recursive |
+Select-Object -Last 2
 Test-LastExitCode "List S3 objects"
+Write-Host ""
+aws s3 ls `
+s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
+--recursive |
+Select-Object -Last 2
+Test-LastExitCode "List S3 objects"
+Write-Host ""
+aws s3 ls `
+s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
+--recursive |
+Select-Object -Last 2
+Test-LastExitCode "List S3 objects"
+Write-Host ""
+aws s3 ls `
+s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
+--recursive |
+Select-Object -Last 2
+Test-LastExitCode "List S3 objects"
+Write-Host ""
 
 # ------------------------------------------------------------
 # Monitoring Stack
