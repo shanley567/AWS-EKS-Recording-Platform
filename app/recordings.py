@@ -14,6 +14,12 @@ import boto3
 import runtime_state
 from config import AppConfig
 from lease_manager import LeaseManager
+from manifest import (
+    build_manifest,
+    read_manifest,
+    validate_recording_against_manifest,
+    write_manifest,
+)
 from metrics import (
     latest_recording_timestamp,
     latest_successful_upload_timestamp,
@@ -31,12 +37,29 @@ from ownership import require_current_owner
 logger = logging.getLogger(__name__)
 
 
+def build_s3_object_key(
+    station: str,
+    created_at: str,
+    filename: str,
+) -> str:
+    """Build a stable S3 key using the recording creation timestamp."""
+    recording_time = datetime.fromisoformat(
+        created_at.replace("Z", "+00:00")
+    ).astimezone(UTC)
+
+    return (
+        f"{station}/"
+        f"{recording_time.strftime('%Y/%m/%d/%H')}/"
+        f"{filename}"
+    )
+
+
 def create_recording(
     station: dict,
     config: AppConfig,
     lease_manager: LeaseManager | None,
 ) -> Path | None:
-    """Write one recording and retry sidecar, or return None if fenced."""
+    """Write one recording, manifest and retry sidecar, or return None if fenced."""
     if not require_current_owner(
         config,
         lease_manager,
@@ -68,12 +91,32 @@ def create_recording(
     station_dir = config.output_dir / station_id
     station_dir.mkdir(parents=True, exist_ok=True)
 
-    # Nanosecond timestamp plus generation avoids same-second file collisions.
-    filename = f"{time.time_ns()}-g{generation if generation is not None else 0}.json"
+    # Keep each filename collision-resistant and include the ownership
+    # generation for fast operator and log inspection.
+    filename = (
+        f"{time.time_ns()}"
+        f"-g{generation if generation is not None else 0}.json"
+    )
     recording_path = station_dir / filename
 
     with recording_path.open("w", encoding="utf-8") as file:
         json.dump(payload, file, indent=2)
+
+    object_key = build_s3_object_key(
+        station=station_id,
+        created_at=payload["timestamp"],
+        filename=recording_path.name,
+    )
+
+    manifest_path = recording_path.with_suffix(".manifest.json")
+    manifest = build_manifest(
+        recording_path=recording_path,
+        station_id=station_id,
+        created_at=payload["timestamp"],
+        s3_object_key=object_key,
+        ownership_generation=generation,
+    )
+    write_manifest(manifest_path, manifest)
 
     metadata_path = recording_path.with_suffix(".metadata.json")
     create_retry_metadata(
@@ -85,7 +128,8 @@ def create_recording(
     latest_recording_timestamp.labels(station=station_id).set(time.time())
 
     logger.info(
-        "Recording generated | station=%s generation=%s file=%s",
+        "Recording generated "
+        "| station=%s generation=%s file=%s",
         station_id,
         generation,
         recording_path,
@@ -98,7 +142,7 @@ def create_retry_metadata(
     metadata_path: Path,
     ownership_generation: int | None,
 ) -> None:
-    """Create retry metadata and preserve the generation that created it."""
+    """Create retry metadata and preserve the generating Lease generation."""
     now = datetime.now(timezone.utc).isoformat()
 
     metadata = {
@@ -197,11 +241,19 @@ def quarantine_stale_spool_file(
     if file_path.exists():
         file_path.replace(stale_recording)
 
+    manifest_path = file_path.with_suffix(".manifest.json")
+    if manifest_path.exists():
+        stale_manifest = (
+            quarantine_dir / f"{file_path.stem}-{suffix}.manifest.json"
+        )
+        manifest_path.replace(stale_manifest)
+
     if metadata_path.exists():
         metadata_path.replace(stale_metadata)
 
     logger.warning(
-        "Quarantined stale spool item | recording=%s metadata=%s",
+        "Quarantined stale spool item "
+        "| recording=%s metadata=%s",
         stale_recording,
         stale_metadata,
     )
@@ -212,26 +264,27 @@ def upload_file(
     station: str,
     config: AppConfig,
     s3_client,
-    ownership_generation: int | None,
+    manifest: dict,
 ) -> None:
-    """Upload a recording with its ownership generation in S3 metadata."""
-    current_time = datetime.now(UTC)
-    object_key = (
-        f"{station}/"
-        f"{current_time.strftime('%Y/%m/%d/%H')}/"
-        f"{filepath.name}"
-    )
+    """Upload a recording under the stable key described by its manifest."""
+    object_key = manifest["s3_object_key"]
+    ownership_generation = manifest["ownership_generation"]
 
-    extra_args = None
-    if ownership_generation is not None:
-        extra_args = {
-            "Metadata": {
-                "ownership-generation": str(ownership_generation),
-            }
+    extra_args = {
+        "Metadata": {
+            "recording-sha256": manifest["sha256"],
+            "recording-id": manifest["recording_id"],
         }
+    }
+
+    if ownership_generation is not None:
+        extra_args["Metadata"]["ownership-generation"] = str(
+            ownership_generation
+        )
 
     logger.info(
-        "Uploading file | station=%s generation=%s bucket=%s key=%s",
+        "Uploading recording "
+        "| station=%s generation=%s bucket=%s key=%s",
         station,
         ownership_generation,
         config.bucket_name,
@@ -240,29 +293,58 @@ def upload_file(
 
     upload_start = time.time()
 
-    if extra_args is None:
-        s3_client.upload_file(
-            str(filepath),
-            config.bucket_name,
-            object_key,
-        )
-    else:
-        s3_client.upload_file(
-            str(filepath),
-            config.bucket_name,
-            object_key,
-            ExtraArgs=extra_args,
-        )
+    s3_client.upload_file(
+        str(filepath),
+        config.bucket_name,
+        object_key,
+        ExtraArgs=extra_args,
+    )
 
     upload_duration_seconds.labels(station=station).observe(
         time.time() - upload_start
     )
 
     logger.info(
-        "Upload successful | station=%s generation=%s key=%s",
+        "Recording upload successful | station=%s key=%s",
         station,
-        ownership_generation,
         object_key,
+    )
+
+
+def upload_manifest(
+    manifest_path: Path,
+    manifest: dict,
+    config: AppConfig,
+    s3_client,
+) -> None:
+    """Upload the manifest last so its presence marks completion."""
+    manifest_key = f"{manifest['s3_object_key']}.manifest.json"
+
+    extra_args = {
+        "ContentType": "application/json",
+        "Metadata": {
+            "recording-sha256": manifest["sha256"],
+            "recording-id": manifest["recording_id"],
+        },
+    }
+
+    generation = manifest["ownership_generation"]
+    if generation is not None:
+        extra_args["Metadata"]["ownership-generation"] = str(generation)
+
+    s3_client.upload_file(
+        str(manifest_path),
+        config.bucket_name,
+        manifest_key,
+        ExtraArgs=extra_args,
+    )
+
+    logger.info(
+        "Manifest upload successful "
+        "| station=%s generation=%s key=%s",
+        manifest["station_id"],
+        generation,
+        manifest_key,
     )
 
 
@@ -272,7 +354,7 @@ def process_spool(
     lease_manager: LeaseManager | None,
     station_filter: str | None = None,
 ) -> None:
-    """Upload eligible spool files, rejecting mismatched Lease generations."""
+    """Upload eligible recordings and publish their completion manifests."""
     pending_count = 0
     oldest_file_age = 0
 
@@ -283,11 +365,14 @@ def process_spool(
             logger.error("Stopping spool processing because Lease was lost")
             break
 
-        # Do not recursively re-process quarantined recordings.
         if "_stale" in file_path.parts:
             continue
 
-        if file_path.name.endswith(".metadata.json"):
+        # These are sidecars, not recording data objects.
+        if (
+            file_path.name.endswith(".metadata.json")
+            or file_path.name.endswith(".manifest.json")
+        ):
             continue
 
         station = file_path.parent.name
@@ -298,6 +383,28 @@ def process_spool(
         if not metadata_path.exists():
             logger.warning(
                 "Skipping spool file without retry metadata | file=%s",
+                file_path,
+            )
+            continue
+
+        manifest_path = file_path.with_suffix(".manifest.json")
+        if not manifest_path.exists():
+            logger.error(
+                "Recording has no manifest; leaving it in the spool "
+                "| station=%s file=%s",
+                station,
+                file_path,
+            )
+            continue
+
+        try:
+            manifest = read_manifest(manifest_path)
+            validate_recording_against_manifest(file_path, manifest)
+        except (OSError, ValueError, json.JSONDecodeError):
+            logger.exception(
+                "Recording manifest validation failed; leaving files in spool "
+                "| station=%s file=%s",
+                station,
                 file_path,
             )
             continue
@@ -315,8 +422,8 @@ def process_spool(
                 else None
             )
 
-            # Existing queued items without a generation are not trusted in
-            # Lease mode. Quarantine them for manual review.
+            # Existing or malformed queued items are not trusted in Lease
+            # mode. Quarantine them rather than uploading under the new owner.
             if queued_generation != current_generation:
                 quarantine_stale_spool_file(file_path, metadata_path)
                 continue
@@ -337,7 +444,14 @@ def process_spool(
                 station=station,
                 config=config,
                 s3_client=s3_client,
-                ownership_generation=queued_generation,
+                manifest=manifest,
+            )
+
+            upload_manifest(
+                manifest_path=manifest_path,
+                manifest=manifest,
+                config=config,
+                s3_client=s3_client,
             )
 
             s3_upload_success_total.labels(station=station).inc()
@@ -345,12 +459,14 @@ def process_spool(
                 station=station
             ).set(time.time())
 
-            # The S3 write succeeded; now remove the local spool copy.
+            # Remove local copies only after both S3 writes succeed.
             file_path.unlink()
             metadata_path.unlink()
+            manifest_path.unlink()
 
             logger.info(
-                "Spool upload successful | station=%s file=%s",
+                "Recording and manifest uploaded "
+                "| station=%s file=%s",
                 station,
                 file_path,
             )
