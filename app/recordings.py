@@ -206,6 +206,25 @@ def quarantine_stale_spool_file(
         stale_metadata,
     )
 
+def build_s3_object_key(
+    station: str,
+    created_at: str,
+    filename: str,
+) -> str:
+    """Build a stable S3 key using the recording's creation time.
+
+    Using the recording timestamp rather than upload time keeps retries on
+    different days directed to the same S3 key.
+    """
+    recording_time = datetime.fromisoformat(
+        created_at.replace("Z", "+00:00")
+    ).astimezone(UTC)
+
+    return (
+        f"{station}/"
+        f"{recording_time.strftime('%Y/%m/%d/%H')}/"
+        f"{filename}"
+    )
 
 def upload_file(
     filepath: Path,
