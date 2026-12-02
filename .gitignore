@@ -20,7 +20,7 @@ override.tf.json
 # Python
 # ----------------------------
 
-__pycache__/
+*.__pycache__/
 *.py[cod]
 *.pyo
 *.pyd
@@ -34,12 +34,6 @@ env/
 dist/
 build/
 *.egg-info/
-
-# ----------------------------
-# Local generator output
-# ----------------------------
-
-app/output/
 
 # ----------------------------
 # VS Code
@@ -59,9 +53,11 @@ Thumbs.db
 # ----------------------------
 
 *.output/
+*.local-output/
+local-output/
 
 # ----------------------------
-# Output files
+# Temp files
 # ----------------------------
 *.temp/
 *temp/
