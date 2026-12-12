@@ -36,6 +36,18 @@ terraform plan
 terraform apply
 ```
 
+Terraform also creates the S3 Gateway Endpoint and associates it with the VPC's private route tables. Verify it:
+
+```powershell
+aws ec2 describe-vpc-endpoints `
+  --region eu-west-2 `
+  --filters "Name=tag:Name,Values=radio-recordings-s3-gateway" `
+  --query "VpcEndpoints[].[VpcEndpointId,State,RouteTableIds]" `
+  --output table
+```
+
+Confirm the endpoint is `available` and has the private route tables associated.
+
 Wait for:
 
 ```text
