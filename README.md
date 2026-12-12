@@ -72,7 +72,7 @@ The platform currently generates synthetic recording metadata, writes recording 
 | Persistent-volume-backed upload spool | Planned |
 | AlertManager integration | Planned |
 | Storage-side conditional fencing | Planned |
-| S3 Gateway Endpoint | Planned |
+| S3 Gateway Endpoint | Implemented |
 | Dynamic station controller | Planned |
 | Multi-AZ recovery | Planned |
 | Network Policy enforcement | Planned |
@@ -864,7 +864,7 @@ Implemented controls include:
 - `/app/output` is ephemeral container storage.
 - AlertManager notification routing is not implemented.
 - The project is not running real radio stream ingestion.
-- No S3 Gateway Endpoint is configured; S3 traffic still uses the current VPC egress path.
+- S3 traffic to the recordings bucket uses an S3 Gateway Endpoint associated with the private route tables.
 - Storage-side conditional fencing is not implemented; stale ownership is rejected by workers.
 - Secondary-stream failover and overlap/gap reconciliation are not implemented.
 
@@ -966,9 +966,9 @@ Implemented controls include:
 - Preserve legacy spool recordings that have no manifest for review or migration.
 - Add pytest coverage for manifest creation, parsing, and integrity validation.
 
-## Phase 13 - Network and Cost Optimisation — Planned
+## Phase 13 - Network and Cost Optimisation — In Progress
 
-- Add an S3 Gateway Endpoint and associate it with the relevant private route tables.
+- Add an S3 Gateway Endpoint and associate it with the relevant private route tables. **Implemented.**
 - Restrict S3 bucket access to approved VPC endpoints where appropriate.
 - Validate private S3 connectivity and endpoint policy behavior.
 - Measure NAT data-processing cost and traffic before and after the change.
@@ -1018,8 +1018,8 @@ We discussed the current project and identified two areas for future development
 |---|---|
 | $0.05 | $0.05 |
 
-The project will evolve toward an S3 Gateway Endpoint for private S3 access. This reduces the need for S3 traffic to leave the VPC and traverse the NAT gateway.
-NAT Gateways are useful for prototypes and low-volume workloads, but their hourly and data-processing charges can become significant for larger, continuously streaming workloads. An S3 Gateway Endpoint can route S3 traffic privately without sending it through a NAT Gateway. This is a planned network and cost optimisation, not an implemented feature.
+Terraform now creates an S3 Gateway Endpoint associated with the VPC's private route tables. Its endpoint policy permits the S3 actions needed for recording uploads and multipart uploads. S3 traffic to the recordings bucket uses this private path rather than traversing a NAT Gateway.
+NAT Gateways are useful for prototypes and low-volume workloads, but their hourly and data-processing charges can become significant for larger, continuously streaming workloads.
 
 Expected project benefits:
 
@@ -1030,7 +1030,7 @@ Expected project benefits:
 - Measure and document cost and network changes.
 - Demonstrate private-cluster networking and endpoint policy design.
 
-The endpoint adds configuration and policy complexity, including route-table associations, IAM and endpoint policies, and possible bucket-policy restrictions. These will be validated as part of Phase 13.
+Remaining Phase 13 work includes validating private S3 connectivity, measuring NAT traffic and costs, and considering any bucket-policy restrictions.
 
 ## 2. Secondary Station Stream Failover
 

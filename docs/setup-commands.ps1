@@ -35,6 +35,15 @@ Write-Host "Run terraform plan manually before continuing." -ForegroundColor Yel
 terraform apply
 Test-LastExitCode "terraform apply"
 
+Write-Step "Verify S3 Gateway Endpoint"
+
+aws ec2 describe-vpc-endpoints `
+    --region eu-west-2 `
+    --filters "Name=tag:Name,Values=radio-recordings-s3-gateway" `
+    --query "VpcEndpoints[].[VpcEndpointId,State,RouteTableIds]" `
+    --output table
+Test-LastExitCode "Verify S3 Gateway Endpoint"
+
 # ------------------------------------------------------------
 # AWS / EKS
 # ------------------------------------------------------------
