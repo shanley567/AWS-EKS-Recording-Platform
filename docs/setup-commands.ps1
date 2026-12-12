@@ -75,7 +75,7 @@ Test-LastExitCode "Docker login"
 
 Write-Step "Push Container"
 
-$ImageTag = "v0.8.1"
+$ImageTag = "v0.8.2"
 $RepositoryUri = "548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator"
 $ImageUri = "$RepositoryUri`:$ImageTag"
 
