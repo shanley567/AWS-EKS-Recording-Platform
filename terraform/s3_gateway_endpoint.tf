@@ -49,15 +49,16 @@ data "aws_iam_policy_document" "s3_gateway_endpoint" {
 
 # Add the S3 Gateway Endpoint to the worker VPC and its private route tables.
 # AWS manages the S3 routes in these route tables; do not add a manual route.
+# Attach the S3 Gateway Endpoint to the existing VPC module's private
+# route tables. The VPC module manages those resources.
 resource "aws_vpc_endpoint" "s3" {
-  vpc_id            = aws_vpc.main.id
-  service_name      = "com.amazonaws.${data.aws_region.current.name}.s3"
+  vpc_id       = module.vpc.vpc_id
+  service_name = "com.amazonaws.${data.aws_region.current.region}.s3"
+
   vpc_endpoint_type = "Gateway"
 
-  # Associate every private route table through which workers reach S3.
-  route_table_ids = [
-    for route_table in aws_route_table.private : route_table.id
-  ]
+  # These are the private route table IDs created by module "vpc".
+  route_table_ids = module.vpc.private_route_table_ids
 
   policy = data.aws_iam_policy_document.s3_gateway_endpoint.json
 
