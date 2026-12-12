@@ -716,6 +716,11 @@ We discussed the current project state and identified the following areas for ar
 ## 1. NAT Gateway Cost and Streaming Traffic
 NAT gateways are useful for small prototypes and low-volume workloads, but they are not always cost-effective for data-heavy streaming or continuous object delivery.
 
+### NAT Gateway Costs - Completed
+| Price per NAT gateway ($/hour) | Price per GB data processed ($) |
+|---|---|
+| $0.05 | $0.05 |
+
 The project will evolve toward an S3 Gateway Endpoint for private S3 access. This reduces the need for S3 traffic to leave the VPC and traverse the NAT gateway.
 
 This was not included in the original design because endpoint restrictions, route-table association, IAM policy interactions, and bucket-policy enforcement add complexity. It is now a planned cost and network optimization.
