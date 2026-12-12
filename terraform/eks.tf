@@ -33,7 +33,7 @@ module "eks" {
     # Persistent Volumes through PersistentVolumeClaims.
     #
     # Uses IRSA for AWS API access.
-    
+
     aws-ebs-csi-driver = {
       service_account_role_arn = aws_iam_role.ebs_csi_driver.arn
     }
@@ -62,7 +62,7 @@ module "eks" {
 
       min_size     = 1
       max_size     = 2
-      desired_size = 2 
+      desired_size = 2
     }
   }
 }
