@@ -2,9 +2,9 @@
 
 The Radio Recording Platform is a cloud-native platform engineering project built on AWS and Kubernetes.
 
-It demonstrates infrastructure provisioning with Terraform, Amazon EKS, IAM Roles for Service Accounts, containerized Python workloads, S3 storage, Kubernetes Station Leases, Prometheus metrics, Grafana dashboards, fault injection, and operational recovery.
+It demonstrates infrastructure provisioning with Terraform, Amazon EKS, IAM Roles for Service Accounts, containerized Python workloads, S3 storage, Kubernetes Station Leases, recording manifests, fencing generations, Prometheus metrics, and Grafana dashboards.
 
-The platform currently generates synthetic recording metadata, uploads it to Amazon S3, and exposes operational and business-health metrics.
+The platform currently generates synthetic recording metadata, writes recording sidecars and manifests, uploads recordings to Amazon S3, and exposes operational and business-health metrics.
 
 > **Design Reference:** [Solution Architecture and Design](docs/design-documentation.md)
 
@@ -17,6 +17,10 @@ The platform currently generates synthetic recording metadata, uploads it to Ama
 - Kubernetes coordination Leases
 - Lease acquisition and renewal
 - Namespace-scoped Lease RBAC
+- Lease ownership generations
+- Worker-side stale-worker rejection
+- Recording generation and retry metadata
+- Recording manifests and SHA-256 integrity validation
 - Prometheus metrics collection
 - Grafana operational dashboards
 - Recording freshness monitoring
@@ -27,6 +31,7 @@ The platform currently generates synthetic recording metadata, uploads it to Ama
 - Kubernetes liveness and readiness probes
 - Pod replacement and Lease reacquisition
 - Multi-node EKS scheduling
+- Graceful Lease release
 
 ---
 
@@ -43,7 +48,11 @@ The platform currently generates synthetic recording metadata, uploads it to Ama
 | Kubernetes Station Leases | ✅ Implemented |
 | Station Lease RBAC | ✅ Implemented |
 | Lease acquisition and renewal | ✅ Implemented |
-| Lease Prometheus metrics | ✅ Implemented |
+| Lease ownership generations | ✅ Implemented |
+| Worker-side stale-worker rejection | ✅ Implemented |
+| Recording manifests | ✅ Implemented |
+| Manifest SHA-256 validation | ✅ Implemented |
+| Lease and recording Prometheus metrics | ✅ Implemented |
 | Configuration-driven station processing | ✅ Implemented |
 | Terraform validation in GitHub Actions | ✅ Implemented |
 | Docker build validation in GitHub Actions | ✅ Implemented |
@@ -51,6 +60,7 @@ The platform currently generates synthetic recording metadata, uploads it to Ama
 | Grafana dashboards | ✅ Implemented |
 | Kubernetes liveness and readiness probes | ✅ Implemented |
 | Non-root container execution | ✅ Implemented |
+| Graceful Lease release | ✅ Implemented |
 | Operational runbooks | ✅ Implemented |
 | Prometheus alert rules | ✅ Implemented |
 | Recording freshness monitoring | ✅ Implemented |
@@ -61,9 +71,16 @@ The platform currently generates synthetic recording metadata, uploads it to Ama
 | Multi-node EKS validation | ✅ Implemented |
 | Persistent-volume-backed upload spool | Planned |
 | AlertManager integration | Planned |
-| Graceful Lease release | ✅ Implemented |
-| Fencing tokens | Planned |
-| Dedicated recording-gap detection service | Planned |
+| Storage-side conditional fencing | Planned |
+| S3 Gateway Endpoint | Planned |
+| Dynamic station controller | Planned |
+| Multi-AZ recovery | Planned |
+| Network Policy enforcement | Planned |
+| Image signing and admission verification | Planned |
+| Trivy and OPA/Gatekeeper controls | Planned |
+| Secret rotation | Planned |
+| Dedicated recording-gap reconciliation service | Planned |
+| Secondary-stream failover and overlap reconciliation | Planned |
 
 ---
 
@@ -75,7 +92,8 @@ The platform currently generates synthetic recording metadata, uploads it to Ama
 GitHub
   ├── GitHub Actions
   │     ├── Terraform validation
-  │     └── Docker build validation
+  │     ├── Docker build validation
+  │     └── Python/Pytest validation
   │
   └── Terraform
         └── AWS
@@ -92,7 +110,10 @@ EKS: radio-platform
   └── station-004-worker
         │
         ├── Acquire and renew station Lease
+        ├── Track Lease ownership generation
+        ├── Reject stale ownership
         ├── Generate synthetic recording metadata
+        ├── Create retry and manifest sidecars
         ├── Upload through IRSA
         └── Expose metrics and health endpoints
               │
@@ -104,11 +125,10 @@ EKS: radio-platform
               │
               ▼
             Grafana
-```
 
-Each station is processed by a dedicated Kubernetes Deployment. Kubernetes coordination Leases ensure that each station has a single active Lease holder.
+Each station is processed by a dedicated Kubernetes Deployment. Kubernetes coordination Leases ensure that each station has one active worker.
 
-The application uses IRSA to authenticate to AWS services without static credentials stored in Kubernetes.
+The application uses IRSA to authenticate to AWS without static credentials stored in Kubernetes.
 
 ---
 
@@ -136,6 +156,9 @@ Start metrics and health server
         │
         ▼
 Acquire Kubernetes Lease
+        │
+        ▼
+Observe ownership generation
         │
         ▼
 Start renewal thread
@@ -191,7 +214,7 @@ It provides:
 - `renew()`
 - `release()`
 
-The release operation is not yet integrated into application shutdown. It is retained as the foundation for graceful shutdown and Lease release.
+Application shutdown stops new work and Lease renewal, marks readiness unhealthy, and releases the Lease when the worker still owns it.
 
 ## Acquire Behavior
 
@@ -345,6 +368,179 @@ During shutdown:
 This allows rollouts and pod replacement without waiting for Lease expiry.
 
 ---
+# Fencing Tokens & Ownership Generations
+
+Used Lease.spec.leaseTransitions as a station Lease ownership generation.
+
+## Generation Behavior
+- A new Lease begins with generation 0.
+- A renewal preserves the current generation.
+- Taking over another holder advances the generation.
+- Reacquiring a released Lease advances the generation.
+- A worker must verify both its holder identity and generation before processing.
+- A worker that cannot verify current ownership stops recording and becomes non-ready.
+
+## Lease Parameters
+- Lease duration: 60 seconds
+- Renewal interval: 30 seconds
+- Holder identity: `station-<number>-worker-<pod-name>`
+- Namespace: `radio-platform`
+- Generation source: `Lease.spec.leaseTransitions`
+
+## Generation-Related Metrics
+| Metric	Description
+| lease_ownership_generation	Ownership generation observed by the station worker
+| lease_takeover_total	Successful acquisitions that advanced the generation
+| lease_stale_rejection_total	Work rejected because ownership was stale or uncertain
+| lease_acquisition_success_total	Successful station Lease acquisitions
+| lease_acquisition_failure_total	Failed or denied acquisition attempts
+
+# Recording Metadata
+Recordings and retry metadata carry the current generation.
+
+Example recording:
+```text
+{
+  "schema_version": 2,
+  "station_id": "station-001",
+  "station_name": "BBC Radio 1",
+  "country": "UK",
+  "genre": "Music",
+  "timestamp": "2026-12-02T16:28:49.425515+00:00",
+  "ownership_generation": 2,
+  "signal_strength": 87,
+  "status": "SUCCESS"
+}
+```
+Example retry metadata:
+```text
+{
+  "retry_count": 0,
+  "created_at": "2026-12-02T16:28:49+00:00",
+  "next_attempt": "2026-12-02T16:28:49+00:00",
+  "ownership_generation": 2
+}
+```
+# Recording Manifests
+A recording manifest describes a recording and serves as its completion marker.
+
+## Manifest Responsibilities
+- Stable recording ID
+- Station identity
+- Recording creation timestamp
+- Ownership generation
+- Recording byte size
+- SHA-256 checksum
+- S3 object key
+- Manifest schema version
+
+Example manifest:
+```JSON
+{
+  "manifest_schema_version": 1,
+  "recording_id": "1796228929425605256-g2",
+  "station_id": "station-001",
+  "created_at": "2026-12-02T16:28:49.425515+00:00",
+  "size_bytes": 248,
+  "sha256": "<recording SHA-256>",
+  "ownership_generation": 2,
+  "s3_object_key": "station-001/2026/12/02/16/1796228929425605256-g2.json"
+}
+```
+## Manifest Upload Flow
+```text
+Generate recording
+        │
+        ▼
+Write recording JSON
+        │
+        ▼
+Calculate checksum and size
+        │
+        ▼
+Write local manifest sidecar
+        │
+        ▼
+Upload recording object
+        │
+        ▼
+Upload manifest object
+        │
+        ▼
+Remove local recording, retry, and manifest files
+```
+The recording object is uploaded first. The manifest is uploaded last, making its presence the completion marker.
+
+The S3 layout is:
+```text
+station-001/<year>/<month>/<day>/<hour>/<recording>.json
+station-001/<year>/<month>/<day>/<hour>/<recording>.json.manifest.json
+```
+
+# Kubernetes Station Leases
+## Lease Naming
+Each station uses its station ID as the Kubernetes Lease name:
+```text
+lease/station-001
+lease/station-002
+lease/station-003
+lease/station-004
+```
+## Lease Parameters
+
+- Current Lease duration: `60 seconds`
+- Renewal interval: `30 seconds`
+- Holder identity: `station-<number>-worker-<pod-name>`
+- Namespace: `radio-platform`
+
+## Lease Manager
+The Lease implementation is located at:
+```text
+app/lease_manager.py
+```
+It provides:
+
+- `acquire()`
+- `renew()`
+- `release()`
+- Current-generation verification
+- Holder identity verification
+- Takeover tracking
+
+## Lease RBAC
+kubernetes/lease-rbac.yaml creates:
+```text
+Role: station-lease-manager
+RoleBinding: station-lease-manager
+Namespace: radio-platform
+ServiceAccount: synthetic-generator
+```
+The role permits:
+```text
+get
+list
+watch
+create
+update
+```
+against:
+```text
+coordination.k8s.io/leases
+```
+## Graceful Shutdown
+Station workers handle:
+
+- SIGTERM
+- SIGINT
+
+During shutdown:
+
+- Readiness becomes unhealthy.
+- New work stops.
+- The renewal thread stops.
+- The worker releases its Lease if it still owns the current holder identity.
+- The pod exits.
+- The existing Lease leaseTransitions value is preserved after graceful release. A replacement still advances ownership when it takes over.
 
 # Data Flow
 
@@ -355,23 +551,30 @@ Station Worker
 Acquire Station Lease
       |
       v
+Verify Ownership Generation
+      |
+      v
 Generate Synthetic Recording
       |
       v
-Write JSON Metadata
+Write JSON Recording
       |
       v
-Create Retry Metadata
+Create Manifest and Retry Metadata
+      |
+      v
+Validate Manifest
       |
       v
 Attempt S3 Upload
       |
-      +-- Success -> Remove Local File
+      +-- Success -> Upload Manifest -> Remove Local Files
       |
-      +-- Failure -> Retain Local File
-                     |
-                     v
-                 Retry Upload
+      +-- Failure -> Retain Recording, Manifest and Retry Metadata
+                      |
+                      +-- Retry with Backoff
+                      |
+                      +-- Stale Generation -> Quarantine
 ```
 
 Example recording:
@@ -513,6 +716,28 @@ Validated capabilities include:
 - Service endpoint discovery
 - Kubernetes liveness and readiness probes
 
+- Replacement pod station-001 acquisition
+- Lease takeover from generation 1 to generation 2
+- Worker reporting its acquired generation
+- Renewals preserving generation 2
+- Recording filenames containing the generation
+- Recording JSON containing "ownership_generation": 2
+- S3 object metadata containing ownership-generation: "2"
+- Successful S3 upload after takeover
+- One active holder for a station Lease
+
+- Manifest JSON creation
+- Manifest JSON round trips
+- SHA-256 checksum generation
+- Recording byte-size validation
+- Modified-recording rejection
+- Missing manifest field rejection
+- Unsupported manifest schema rejection
+- Recording upload before manifest publication
+- Local and S3 object key consistency
+- Ownership generation consistency across recording and manifest
+- Legacy pre-manifest spool files retained for manual migration
+
 ---
 
 # Running Locally
@@ -521,6 +746,7 @@ Install dependencies:
 
 ```powershell
 python -m pip install -r app\requirements.txt
+python -m pip install pytest
 ```
 
 Run with Leases disabled:
@@ -555,10 +781,19 @@ A local Lease test requires a working kubeconfig and RBAC permission to read and
 .
 ├── app/
 │   ├── generator.py
+│   ├── worker.py
+│   ├── config.py
+│   ├── runtime_state.py
+│   ├── health_server.py
+│   ├── metrics.py
 │   ├── lease_manager.py
+│   ├── ownership.py
+│   ├── recordings.py
+│   ├── manifest.py
 │   ├── requirements.txt
 │   ├── Dockerfile
-│   └── stations.local.yaml
+│   ├── stations.local.yaml
+│   └── tests/
 ├── kubernetes/
 │   ├── namespace.yaml
 │   ├── serviceaccount.yaml
@@ -625,13 +860,13 @@ Implemented controls include:
 
 # Current Limitations
 
-- Graceful Lease release is not yet integrated.
-- Fencing tokens are not implemented.
 - The EBS claim is not currently mounted.
 - `/app/output` is ephemeral container storage.
-- There is no automatic station registry controller.
 - AlertManager notification routing is not implemented.
 - The project is not running real radio stream ingestion.
+- No S3 Gateway Endpoint is configured; S3 traffic still uses the current VPC egress path.
+- Storage-side conditional fencing is not implemented; stale ownership is rejected by workers.
+- Secondary-stream failover and overlap/gap reconciliation are not implemented.
 
 ---
 
@@ -646,7 +881,9 @@ Implemented controls include:
 | v0.7.1 | Cluster-health dashboards |
 | v0.7.4 | Four station workers, Kubernetes Leases and Lease metrics |
 | v0.7.5 | Graceful shutdowns enabled |
-| v0.8.0 | Split generator file into seperate modules  |
+| v0.8.0 | Split generator into separate modules |
+| v0.8.1 | Fencing tokens and ownership generations |
+| v0.8.2 | Recording manifests |
 
 ---
 
@@ -694,57 +931,104 @@ Implemented controls include:
 - Renewal metrics
 - Pod replacement validation
 
-## Phase 6 - Graceful Shutdown — Planned
+## Phase 6 - Graceful Shutdown — Complete
 
 - Lease release
-- Pod termination handler
+- SIGTERM and SIGINT handling
 - Renewal shutdown
 - Readiness transition
-- Holder cleanup
+- Lease holder cleanup
 
-## Phase 7 - Fencing — Planned
+## Phase 7 - Initial Fencing Foundation — Complete
 
-- Fencing tokens
-- Monotonic lease epochs
-- Stale-owner rejection
-- Recording write validation
-- S3 fencing metadata
+- Lease transition count used as an ownership generation
+- Stale-holder checks
+- Generation-aware recording and retry metadata
+- Generation metrics and takeover tracking
+- Generation-aware S3 object metadata
+- Quarantine for stale spool items
+
+## Phase 11 - Fencing Tokens and Ownership Generations — Complete
+
+- Preserve the ownership generation through Lease renewals.
+- Advance the generation when ownership changes.
+- Reject stale holders before recording or spool processing.
+- Include generation data in recordings, retry metadata, and manifests.
+- Validate takeover and replacement-worker behavior.
+
+## Phase 12 - Recording Manifests — Complete
+
+- Create versioned manifests with stable recording IDs.
+- Record the S3 object key, byte size, SHA-256 checksum, and ownership generation.
+- Validate recording integrity against its manifest.
+- Upload the recording before publishing its manifest completion marker.
+- Keep local recording and sidecar files until both uploads succeed.
+- Preserve legacy spool recordings that have no manifest for review or migration.
+- Add pytest coverage for manifest creation, parsing, and integrity validation.
+
+## Phase 13 - Network and Cost Optimisation — Planned
+
+- Add an S3 Gateway Endpoint and associate it with the relevant private route tables.
+- Restrict S3 bucket access to approved VPC endpoints where appropriate.
+- Validate private S3 connectivity and endpoint policy behavior.
+- Measure NAT data-processing cost and traffic before and after the change.
+- Document cost, security, and architecture trade-offs.
+
+## Phase 14 - Dynamic Station Controller — Planned
+
+- Define station desired state and configuration.
+- Reconcile station configuration and worker Deployments.
+- Add controller RBAC, health checks, and metrics.
+- Validate idempotency, invalid configuration handling, and safe station deletion.
+- Support registering and managing secondary-stream sources.
+
+## Phase 15 - Multi-AZ Recovery and Durable Spool — Planned
+
+- Add topology-aware worker scheduling and disruption handling.
+- Design and implement durable spool storage.
+- Validate pod, node, and Availability Zone recovery.
+- Measure recovery time and recording gaps during failure tests.
+- Plan standby capacity for secondary station streams.
+
+## Phase 16 - Security Hardening — Planned
+
+- Enforce Kubernetes Network Policies.
+- Add image scanning, signing, and admission verification.
+- Tighten IRSA, Lease, and S3 permissions.
+- Add secret rotation procedures and CI/SBOM policy gates.
+- Investigate storage-side conditional fencing to reject stale writes.
+
+## Phase 17 - SRE and Platform Excellence — Planned
+
+- Define recording availability, upload success, freshness, and Lease recovery SLOs.
+- Add AlertManager routing, error budgets, and operational procedures.
+- Improve cost dashboards, capacity planning, and unit-cost tracking.
+- Build recording-gap and secondary-stream overlap reconciliation.
+- Add multi-environment deployment and production promotion practices.
 
 # Interview Notes
-We discussed the current project state and identified the following areas for architectural evolution.
+
+We discussed the current project and identified two areas for future development.
 
 ## 1. NAT Gateway Cost and Streaming Traffic
-NAT gateways are useful for small prototypes and low-volume workloads, but they are not always cost-effective for data-heavy streaming or continuous object delivery.
 
-The project will evolve toward an S3 Gateway Endpoint for private S3 access. This reduces the need for S3 traffic to leave the VPC and traverse the NAT gateway.
+NAT Gateways are useful for prototypes and low-volume workloads, but their hourly and data-processing charges can become significant for larger, continuously streaming workloads. An S3 Gateway Endpoint can route S3 traffic privately without sending it through a NAT Gateway. This is a planned network and cost optimisation, not an implemented feature.
 
-This was not included in the original design because endpoint restrictions, route-table association, IAM policy interactions, and bucket-policy enforcement add complexity. It is now a planned cost and network optimization.
+Expected project benefits:
 
-Benefits for the project include:
+- Reduce NAT Gateway data-processing charges for S3 traffic.
+- Keep S3 access on AWS private networking paths.
+- Reduce dependence on NAT egress for recording uploads.
+- Add an endpoint-based control point for S3 access.
+- Measure and document cost and network changes.
+- Demonstrate private-cluster networking and endpoint policy design.
 
-- **Reducing NAT Gateway data-processing charges**
-- Keeping S3 traffic within AWS private networking
-- Reducing public and NAT-egress exposure
-- Establishing an endpoint-based bucket-access boundary
-- Improving the project’s cost observability
-- Providing a practical AWS networking optimisation exercise
-- Supporting private-cluster design patterns
-- Reducing reliance on Internet Gateway/NAT paths for S3 uploads
-- Separating network security from application IAM permissions
-- Creating measurable before-and-after cost validation
+The endpoint adds configuration and policy complexity, including route-table associations, IAM and endpoint policies, and possible bucket-policy restrictions. These will be validated as part of Phase 13.
+
 ## 2. Secondary Station Stream Failover
-A station can lose its primary signal. The platform should be able to ingest a secondary stream for the same station until the original stream recovers.
 
-The secondary stream should be marked as a fallback source rather than replacing the original station identity.
+If a station's primary stream drops, a secondary stream for the same station could supply recordings until the primary recovers. The source should be identified as a fallback, not treated as a different station.
 
-Recorded segments from both streams should be reconciled after delivery:
+After recovery, segments from the two sources need reconciliation to detect gaps and overlap. The platform should compare time ranges, remove duplicates, prefer the primary source when it is available, retain source and reconciliation metadata, and surface unresolved differences rather than silently discarding them.
 
-Compare overlapping time ranges
-Identify sequence gaps
-Remove duplicate or overlapping segments
-Preserve the original stream when both sources agree
-Prefer the original stream after recovery
-Retain metadata about source, overlap, and replacement decisions
-Surface unresolved gaps through recording-gap metrics
-Avoid silently discarding partially differing segments
-This improves recording availability, but it introduces ordering, overlap detection, deduplication, and source-authority decisions. It is therefore a later platform feature rather than part of the initial recording manifest or Lease implementation.
+This capability is not implemented. Source registration and lifecycle management belong in Phase 14; multi-source capacity and recovery validation belong in Phase 15; gap and overlap reconciliation is planned under Phase 17.
