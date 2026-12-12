@@ -214,7 +214,7 @@ It provides:
 - `renew()`
 - `release()`
 
-The release operation is not yet integrated into application shutdown. It is retained as the foundation for graceful shutdown and Lease release.
+Application shutdown stops new work and Lease renewal, marks readiness unhealthy, and releases the Lease when the worker still owns it.
 
 ## Acquire Behavior
 
@@ -864,6 +864,9 @@ Implemented controls include:
 - `/app/output` is ephemeral container storage.
 - AlertManager notification routing is not implemented.
 - The project is not running real radio stream ingestion.
+- No S3 Gateway Endpoint is configured; S3 traffic still uses the current VPC egress path.
+- Storage-side conditional fencing is not implemented; stale ownership is rejected by workers.
+- Secondary-stream failover and overlap/gap reconciliation are not implemented.
 
 ---
 
@@ -878,9 +881,9 @@ Implemented controls include:
 | v0.7.1 | Cluster-health dashboards |
 | v0.7.4 | Four station workers, Kubernetes Leases and Lease metrics |
 | v0.7.5 | Graceful shutdowns enabled |
-| v0.8.0 | Split generator file into seperate modules  |
-| v0.8.1 | Fencing Tokens & Ownership Generations  |
-| v0.8.2 | Recording Manifests  |
+| v0.8.0 | Split generator into separate modules |
+| v0.8.1 | Fencing tokens and ownership generations |
+| v0.8.2 | Recording manifests |
 
 ---
 
@@ -928,57 +931,104 @@ Implemented controls include:
 - Renewal metrics
 - Pod replacement validation
 
-## Phase 6 - Graceful Shutdown — Planned
+## Phase 6 - Graceful Shutdown — Complete
 
 - Lease release
-- Pod termination handler
+- SIGTERM and SIGINT handling
 - Renewal shutdown
 - Readiness transition
-- Holder cleanup
+- Lease holder cleanup
 
-## Phase 7 - Fencing — Planned
+## Phase 7 - Initial Fencing Foundation — Complete
 
-- Fencing tokens
-- Monotonic lease epochs
-- Stale-owner rejection
-- Recording write validation
-- S3 fencing metadata
+- Lease transition count used as an ownership generation
+- Stale-holder checks
+- Generation-aware recording and retry metadata
+- Generation metrics and takeover tracking
+- Generation-aware S3 object metadata
+- Quarantine for stale spool items
 
+## Phase 11 - Fencing Tokens and Ownership Generations — Complete
+
+- Preserve the ownership generation through Lease renewals.
+- Advance the generation when ownership changes.
+- Reject stale holders before recording or spool processing.
+- Include generation data in recordings, retry metadata, and manifests.
+- Validate takeover and replacement-worker behavior.
+
+## Phase 12 - Recording Manifests — Complete
+
+- Create versioned manifests with stable recording IDs.
+- Record the S3 object key, byte size, SHA-256 checksum, and ownership generation.
+- Validate recording integrity against its manifest.
+- Upload the recording before publishing its manifest completion marker.
+- Keep local recording and sidecar files until both uploads succeed.
+- Preserve legacy spool recordings that have no manifest for review or migration.
+- Add pytest coverage for manifest creation, parsing, and integrity validation.
+
+## Phase 13 - Network and Cost Optimisation — Planned
+
+- Add an S3 Gateway Endpoint and associate it with the relevant private route tables.
+- Restrict S3 bucket access to approved VPC endpoints where appropriate.
+- Validate private S3 connectivity and endpoint policy behavior.
+- Measure NAT data-processing cost and traffic before and after the change.
+- Document cost, security, and architecture trade-offs.
+
+## Phase 14 - Dynamic Station Controller — Planned
+
+- Define station desired state and configuration.
+- Reconcile station configuration and worker Deployments.
+- Add controller RBAC, health checks, and metrics.
+- Validate idempotency, invalid configuration handling, and safe station deletion.
+- Support registering and managing secondary-stream sources.
+
+## Phase 15 - Multi-AZ Recovery and Durable Spool — Planned
+
+- Add topology-aware worker scheduling and disruption handling.
+- Design and implement durable spool storage.
+- Validate pod, node, and Availability Zone recovery.
+- Measure recovery time and recording gaps during failure tests.
+- Plan standby capacity for secondary station streams.
+
+## Phase 16 - Security Hardening — Planned
+
+- Enforce Kubernetes Network Policies.
+- Add image scanning, signing, and admission verification.
+- Tighten IRSA, Lease, and S3 permissions.
+- Add secret rotation procedures and CI/SBOM policy gates.
+- Investigate storage-side conditional fencing to reject stale writes.
+
+## Phase 17 - SRE and Platform Excellence — Planned
+
+- Define recording availability, upload success, freshness, and Lease recovery SLOs.
+- Add AlertManager routing, error budgets, and operational procedures.
+- Improve cost dashboards, capacity planning, and unit-cost tracking.
+- Build recording-gap and secondary-stream overlap reconciliation.
+- Add multi-environment deployment and production promotion practices.
 
 # Interview Notes
-We discussed the current project state and identified the following areas for architectural evolution.
+
+We discussed the current project and identified two areas for future development.
 
 ## 1. NAT Gateway Cost and Streaming Traffic
-NAT gateways are useful for small prototypes and low-volume workloads, but they are not always cost-effective for data-heavy streaming or continuous object delivery.
 
-The project will evolve toward an S3 Gateway Endpoint for private S3 access. This reduces the need for S3 traffic to leave the VPC and traverse the NAT gateway.
+NAT Gateways are useful for prototypes and low-volume workloads, but their hourly and data-processing charges can become significant for larger, continuously streaming workloads. An S3 Gateway Endpoint can route S3 traffic privately without sending it through a NAT Gateway. This is a planned network and cost optimisation, not an implemented feature.
 
-This was not included in the original design because endpoint restrictions, route-table association, IAM policy interactions, and bucket-policy enforcement add complexity. It is now a planned cost and network optimization.
+Expected project benefits:
 
-Benefits for the project include:
+- Reduce NAT Gateway data-processing charges for S3 traffic.
+- Keep S3 access on AWS private networking paths.
+- Reduce dependence on NAT egress for recording uploads.
+- Add an endpoint-based control point for S3 access.
+- Measure and document cost and network changes.
+- Demonstrate private-cluster networking and endpoint policy design.
 
-- **Reducing NAT Gateway data-processing charges**
-- Keeping S3 traffic within AWS private networking
-- Reducing public and NAT-egress exposure
-- Establishing an endpoint-based bucket-access boundary
-- Improving the project’s cost observability
-- Providing a practical AWS networking optimisation exercise
-- Supporting private-cluster design patterns
-- Reducing reliance on Internet Gateway/NAT paths for S3 uploads
-- Separating network security from application IAM permissions
-- Creating measurable before-and-after cost validation
+The endpoint adds configuration and policy complexity, including route-table associations, IAM and endpoint policies, and possible bucket-policy restrictions. These will be validated as part of Phase 13.
+
 ## 2. Secondary Station Stream Failover
-A station can lose its primary signal. The platform should be able to ingest a secondary stream for the same station until the original stream recovers.
 
-The secondary stream should be marked as a fallback source rather than replacing the original station identity.
+If a station's primary stream drops, a secondary stream for the same station could supply recordings until the primary recovers. The source should be identified as a fallback, not treated as a different station.
 
-Recorded segments from both streams should be reconciled after delivery:
+After recovery, segments from the two sources need reconciliation to detect gaps and overlap. The platform should compare time ranges, remove duplicates, prefer the primary source when it is available, retain source and reconciliation metadata, and surface unresolved differences rather than silently discarding them.
 
-Compare overlapping time ranges
-Identify sequence gaps
-Remove duplicate or overlapping segments
-Preserve the original stream when both sources agree
-Prefer the original stream after recovery
-Retain metadata about source, overlap, and replacement decisions
-Surface unresolved gaps through recording-gap metrics
-Avoid silently discarding partially differing segments
+This capability is not implemented. Source registration and lifecycle management belong in Phase 14; multi-source capacity and recovery validation belong in Phase 15; gap and overlap reconciliation is planned under Phase 17.
