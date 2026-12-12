@@ -884,140 +884,101 @@ Implemented controls include:
 
 ---
 
-## Roadmap
-## Phase 1 — Platform Foundation — Complete
-Terraform infrastructure
-Amazon EKS
-Amazon ECR
-Amazon S3
-IAM Roles for Service Accounts
-IRSA integration
-Namespace-scoped deployment support
-## Phase 2 — Observability — Complete
-Prometheus metrics
-Grafana dashboards
-ServiceMonitor integration
-Health endpoints
-Readiness and liveness probes
-Operational dashboards
-Phase 3 — Alerting — Complete
-PrometheusRule definitions
-Controlled alert validation
-Alert lifecycle verification
-Recording freshness and gap alerts
-## Phase 4 — Recording Gap Detection — Complete
-Missing-recording detection
-Recording freshness validation
-Recording-gap dashboards
-RecordingGapDetected alert
-Controlled fault-injection validation
-## Phase 5 — Station Leases — Complete
-Lease RBAC
-One Lease per station
-Lease acquisition
-Lease renewal
-Lease owner metrics
-Acquisition and renewal metrics
-Pod replacement validation
-Graceful Lease release
-## Phase 6 — Graceful Shutdown — Complete
-Lease release
-Pod termination handling
-Renewal shutdown
-Readiness transition
-Holder cleanup
-## Phase 7 — Initial Fencing Foundation — Complete
-Lease transition count
-Monotonic ownership generation
-Stale-holder checks
-Recording and retry-generation metadata
-Generation metrics
-Takeover metrics
-Stale-worker rejection
-Generation-aware S3 metadata
-Recording quarantine for stale or missing generations
-## Phase 11 — Fencing Tokens & Ownership Generations — Complete
-Generation field through leaseTransitions
-Worker ownership generation metrics
-Stale-worker rejection
-Lease takeover tracking
-Generation-tagged recording and retry metadata
-Pod replacement takeover validation
-## Phase 12 — Recording Manifests — Complete
-Recording manifest schema
-Manifest generation
-Stable recording ID
-SHA-256 checksum
-S3 completion-marker delivery
-Generation-aware manifests
-Manifest upload and retry behavior
-Legacy spool migration handling
-Planned
-## Phase 13 — Network & Cost Optimisation — Planned
-S3 Gateway Endpoint
-Endpoint-specific private route-table associations
-S3 bucket policy endpoint restrictions
-Endpoint and route-table validation
-NAT traffic reduction
-NAT data-processing cost measurement
-S3 private connectivity validation
-Before-and-after cost review
-Recording for cost and architecture decisions
-Secondary-stream network-cost planning
-## Phase 14 — Dynamic Station Controller — Planned
-Station custom resource definition
-Desired-state station reconciliation
-Dynamic worker Deployment creation
-Station configuration reconciliation
-Controller RBAC
-Controller health and metrics
-Invalid resource rejection
-Safe station deletion
-Controller recovery and idempotency testing
-Secondary-stream source registration
-Failover source lifecycle support
-## Phase 15 — Multi-AZ Recovery — Planned
-Multi-AZ scheduling
-Topology spread for station workers
-Worker draining and reactivation
-Durable recording spool design
-Pod and node replacement validation
-Zone-failure game-day testing
-Recovery time and recording gap measurement
-Cross-AZ Lease handoff
-Secondary station-stream capacity
-Secondary-stream overlap reconciliation testing
-## Phase 16 — Security Hardening — Planned
-Workflow permission and action pinning improvements
-S3 Gateway Endpoint bucket restrictions
-Kubernetes Network Policies
-Image signing
-Image admission verification
-Trivy filesystem and container scanning
-OPA/Gatekeeper policy enforcement
-Secret rotation procedures
-IRSA policy minimisation
-Least-privilege Lease and S3 permissions
-Signed manifest and release verification
-Approved-registry enforcement
-CI/SBOM policy gates
-Fail-open/fail-close security testing
-## Phase 17 — SRE & Platform Excellence — Planned
-Recording availability SLOs
-Upload-success SLOs
-Recording freshness objectives
-Lease recovery objectives
-AlertManager routing
-Error budgets
-Operational dashboards
-Runbook automation
-Incident and game-day procedures
-Cost dashboards and unit-cost targets
-Capacity planning
-Reliability and release scorecards
-Dedicated recording-gap reconciliation service
-Secondary-stream overlap reconciliation metrics
-Platform maturity and architecture review
-Service ownership documentation
-Multi-environment deployment
-Production CI/CD promotion
+# Roadmap
+
+## Phase 1 - Platform Foundation — Complete
+
+- Terraform infrastructure
+- Amazon EKS
+- Amazon ECR
+- Amazon S3
+- IRSA integration
+
+## Phase 2 - Observability — Complete
+
+- Prometheus metrics
+- Grafana dashboards
+- ServiceMonitor integration
+- Health endpoints
+- Readiness and liveness probes
+- Operational dashboards
+
+## Phase 3 - Alerting — Complete
+
+- PrometheusRule definitions
+- Controlled alert validation
+- Alert lifecycle verification
+
+## Phase 4 - Recording Gap Detection — Complete
+
+- Missing recording detection
+- Recording freshness validation
+- Recording gap dashboards
+- RecordingGapDetected alert
+- Fault-injection validation
+
+## Phase 5 - Station Leases — Complete
+
+- Lease RBAC
+- One Lease per station
+- Lease acquisition
+- Lease renewal
+- Lease owner metrics
+- Acquisition metrics
+- Renewal metrics
+- Pod replacement validation
+
+## Phase 6 - Graceful Shutdown — Planned
+
+- Lease release
+- Pod termination handler
+- Renewal shutdown
+- Readiness transition
+- Holder cleanup
+
+## Phase 7 - Fencing — Planned
+
+- Fencing tokens
+- Monotonic lease epochs
+- Stale-owner rejection
+- Recording write validation
+- S3 fencing metadata
+
+
+# Interview Notes
+We discussed the current project state and identified the following areas for architectural evolution.
+
+## 1. NAT Gateway Cost and Streaming Traffic
+NAT gateways are useful for small prototypes and low-volume workloads, but they are not always cost-effective for data-heavy streaming or continuous object delivery.
+
+The project will evolve toward an S3 Gateway Endpoint for private S3 access. This reduces the need for S3 traffic to leave the VPC and traverse the NAT gateway.
+
+This was not included in the original design because endpoint restrictions, route-table association, IAM policy interactions, and bucket-policy enforcement add complexity. It is now a planned cost and network optimization.
+
+Benefits for the project include:
+
+- **Reducing NAT Gateway data-processing charges**
+- Keeping S3 traffic within AWS private networking
+- Reducing public and NAT-egress exposure
+- Establishing an endpoint-based bucket-access boundary
+- Improving the project’s cost observability
+- Providing a practical AWS networking optimisation exercise
+- Supporting private-cluster design patterns
+- Reducing reliance on Internet Gateway/NAT paths for S3 uploads
+- Separating network security from application IAM permissions
+- Creating measurable before-and-after cost validation
+## 2. Secondary Station Stream Failover
+A station can lose its primary signal. The platform should be able to ingest a secondary stream for the same station until the original stream recovers.
+
+The secondary stream should be marked as a fallback source rather than replacing the original station identity.
+
+Recorded segments from both streams should be reconciled after delivery:
+
+Compare overlapping time ranges
+Identify sequence gaps
+Remove duplicate or overlapping segments
+Preserve the original stream when both sources agree
+Prefer the original stream after recovery
+Retain metadata about source, overlap, and replacement decisions
+Surface unresolved gaps through recording-gap metrics
+Avoid silently discarding partially differing segments
