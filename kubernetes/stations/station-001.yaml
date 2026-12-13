@@ -1,4 +1,4 @@
-# New file: kubernetes/stations/station-001.yaml
+# Declare station-001's desired state for the controller.
 apiVersion: radio.example.com/v1alpha1
 kind: Station
 metadata:
