@@ -45,6 +45,40 @@ data "aws_iam_policy_document" "s3_gateway_endpoint" {
       "${aws_s3_bucket.recordings.arn}/*",
     ]
   }
+
+  # Allow EKS nodes to download ECR image layers stored in S3.
+  statement {
+    sid    = "AllowECRImageLayerDownloads"
+    effect = "Allow"
+
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+
+    actions = ["s3:GetObject"]
+
+    resources = [
+      "arn:aws:s3:::prod-${data.aws_region.current.region}-starport-layer-bucket/*",
+    ]
+  }
+
+    # Permit kube-state-metrics image layers redirected to this S3 bucket.
+  statement {
+    sid    = "AllowKubernetesRegistryImageLayers"
+    effect = "Allow"
+
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+
+    actions = ["s3:GetObject"]
+
+    resources = [
+      "arn:aws:s3:::767373bbdcb8270361b96548387bf2a9ad0d48758c35-eu-west-2/containers/images/*",
+    ]
+  }
 }
 
 # Add the S3 Gateway Endpoint to the worker VPC and its private route tables.
