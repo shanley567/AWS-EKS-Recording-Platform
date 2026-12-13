@@ -1,0 +1,42 @@
+# Give the controller its own ServiceAccount and narrowly scoped permissions.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: station-controller
+  namespace: radio-platform
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-controller
+  namespace: radio-platform
+rules:
+  # Read station desired state and update its reported status.
+  - apiGroups: ["radio.example.com"]
+    resources: ["stations"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["radio.example.com"]
+    resources: ["stations/status"]
+    verbs: ["get", "patch", "update"]
+
+  # Manage worker Deployments and per-station configuration.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-controller
+  namespace: radio-platform
+subjects:
+  - kind: ServiceAccount
+    name: station-controller
+    namespace: radio-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: station-controller
