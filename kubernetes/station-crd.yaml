@@ -20,29 +20,18 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
-          required: [spec]
           properties:
             spec:
               type: object
               required: [id, name, stream_url, enabled, segment_duration_seconds]
               properties:
-                id:
-                  type: string
-                  pattern: "^[a-z0-9-]+$"
-                name:
-                  type: string
-                stream_url:
-                  type: string
-                  format: uri
-                country:
-                  type: string
-                genre:
-                  type: string
-                enabled:
-                  type: boolean
-                segment_duration_seconds:
-                  type: integer
-                  minimum: 1
+                id: { type: string, pattern: "^[a-z0-9-]+$" }
+                name: { type: string }
+                stream_url: { type: string, format: uri }
+                country: { type: string }
+                genre: { type: string }
+                enabled: { type: boolean }
+                segment_duration_seconds: { type: integer, minimum: 1 }
             status:
               type: object
               properties:
@@ -52,3 +41,5 @@ spec:
                   type: boolean
                 message:
                   type: string
+
+                          
