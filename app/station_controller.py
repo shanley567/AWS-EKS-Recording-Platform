@@ -1,14 +1,34 @@
-# app/station_controller.py
-# Pseudocode: keep reconcile_station idempotent so retries are safe.
+# Reconcile one Station resource into its worker and worker configuration.
 def reconcile_station(station):
     spec = station["spec"]
-    deployment_name = f'{spec["id"]}-worker'
+    station_id = spec["id"]
 
-    if not spec["enabled"]:
-        # Disable recording by scaling the existing worker down.
-        scale_worker(deployment_name, replicas=0)
-        return
+    # Keep resource names predictable and reject mismatched IDs.
+    if station["metadata"]["name"] != station_id:
+        raise ValueError("Station metadata.name must match spec.id")
 
-    # Render the Deployment from the Station spec, then create it if absent
-    # or patch it if its pod template no longer matches desired state.
-    ensure_worker_deployment(deployment_name, spec)
+    # The existing worker reads station details from /app/stations.yaml.
+    # Create or patch a ConfigMap containing only this station's YAML.
+    ensure_station_configmap(
+        name=f"{station_id}-config",
+        namespace=station["metadata"]["namespace"],
+        station=spec,
+        owner=station["metadata"],
+    )
+
+    # Enabled stations get one worker; disabled stations are scaled to zero.
+    ensure_worker_deployment(
+        name=f"{station_id}-worker",
+        namespace=station["metadata"]["namespace"],
+        station=spec,
+        config_map_name=f"{station_id}-config",
+        replicas=1 if spec["enabled"] else 0,
+        owner=station["metadata"],
+    )
+
+    # Report what was reconciled so users can inspect kubectl get station.
+    update_station_status(
+        station,
+        ready=bool(spec["enabled"]),
+        message="Worker reconciled",
+    )
