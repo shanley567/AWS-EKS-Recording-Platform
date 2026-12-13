@@ -2,12 +2,12 @@
 apiVersion: radio.example.com/v1alpha1
 kind: Station
 metadata:
-  name: station-001
+  name: station-005
   namespace: radio-platform
 spec:
-  id: station-001
-  name: BBC Radio 1
-  stream_url: https://example.com/radio1
+  id: station-005
+  name: BBC Radio 5
+  stream_url: https://example.com/radio5
   country: UK
   genre: Music
   enabled: true
