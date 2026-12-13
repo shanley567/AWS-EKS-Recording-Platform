@@ -1,0 +1,14 @@
+# New file: kubernetes/stations/station-001.yaml
+apiVersion: radio.example.com/v1alpha1
+kind: Station
+metadata:
+  name: station-001
+  namespace: radio-platform
+spec:
+  id: station-001
+  name: BBC Radio 1
+  stream_url: https://example.com/radio1
+  country: UK
+  genre: Music
+  enabled: true
+  segment_duration_seconds: 60
