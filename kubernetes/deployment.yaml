@@ -1,0 +1,212 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+
+  # Name of the Kubernetes Deployment resource.
+  name: synthetic-generator
+
+  # Namespace used to isolate application resources.
+  namespace: radio-platform
+
+spec:
+
+  # Single replica is currently sufficient.
+  replicas: 1
+
+  # Number of previous ReplicaSets retained.
+  revisionHistoryLimit: 5
+
+  # Deployment update strategy.
+  strategy:
+    type: RollingUpdate
+
+    rollingUpdate:
+
+      # Create one additional pod during rollout.
+      maxSurge: 1
+
+      # Existing pod remains available during upgrade.
+      maxUnavailable: 0
+
+  # Deployment manages these matching pods.
+  selector:
+    matchLabels:
+      app: synthetic-generator
+
+  template:
+
+    metadata:
+
+      # Labels assigned to created pods.
+      labels:
+        app: synthetic-generator
+
+    spec:
+
+      # Service account used for IRSA authentication.
+      serviceAccountName: synthetic-generator
+
+      # Allow time for graceful shutdown.
+      terminationGracePeriodSeconds: 30
+
+      # Pod security hardening.
+      securityContext:
+
+        # Prevent root execution.
+        runAsNonRoot: true
+
+        # Explicit runtime user.
+        runAsUser: 1000
+
+        # Explicit runtime group.
+        runAsGroup: 1000
+
+        # Allows mounted PVCs to be writable by non-root containers.
+        fsGroup: 1000
+
+      # --------------------------------------------------
+      # Persistent storage.
+      #
+      # Generated recordings are written to a persistent
+      # volume instead of the container filesystem.
+      #
+      # This allows failed uploads to survive:
+      #
+      # - Pod restarts
+      # - Rolling deployments
+      # - Crash recovery
+      # --------------------------------------------------
+
+      volumes:
+
+        - name: generator-storage
+
+          persistentVolumeClaim:
+            claimName: generator-storage
+
+        - name: station-config
+
+          configMap:
+            name: station-config
+
+      containers:
+
+        - name: synthetic-generator
+
+          # Image stored in Amazon ECR.
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.8.0
+
+          # Always pull latest image for tag.
+          imagePullPolicy: Always
+
+          # ------------------------------------------------
+          # Application configuration.
+          # ------------------------------------------------
+
+          env:
+
+            - name: S3_BUCKET_NAME
+              value: "jsp-radio-recordings-bucket-2026-demo"
+
+            - name: STATIONS_CONFIG_PATH
+              value: "/app/stations.yaml"
+
+            - name: OUTPUT_DIR
+              value: "/data/output"
+
+            - name: GENERATION_INTERVAL_SECONDS
+              value: "60"
+
+            - name: RETRY_BASE_DELAY_SECONDS
+              value: "30"
+
+            - name: MAX_RETRY_DELAY_SECONDS
+              value: "900"
+
+            - name: MAX_RETRY_ATTEMPTS
+              value: "10"
+
+            - name: LOG_LEVEL
+              value: "INFO"
+
+            # station id, not station name
+            - name: FAULT_INJECTION_STATION
+              value: ""
+
+          ports:
+
+            # Metrics and health endpoints.
+            - name: metrics
+              containerPort: 8000
+
+          # ------------------------------------------------
+          # Persistent recording storage.
+          # ------------------------------------------------
+
+          volumeMounts:
+
+            - name: generator-storage
+              mountPath: /data
+
+            - name: station-config
+              mountPath: /app/stations.yaml
+              subPath: stations.yaml
+
+          # ------------------------------------------------
+          # Startup Probe
+          # ------------------------------------------------
+
+          startupProbe:
+
+            httpGet:
+              path: /health/live
+              port: 8000
+
+            # 30 × 5 seconds = 150 seconds startup time
+            failureThreshold: 30
+            periodSeconds: 5
+
+          # ------------------------------------------------
+          # Liveness Probe
+          # ------------------------------------------------
+
+          livenessProbe:
+
+            httpGet:
+              path: /health/live
+              port: 8000
+
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          # ------------------------------------------------
+          # Readiness Probe
+          # ------------------------------------------------
+
+          readinessProbe:
+
+            httpGet:
+              path: /health/ready
+              port: 8000
+
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          # ------------------------------------------------
+          # Resource Governance
+          # ------------------------------------------------
+
+          resources:
+
+            requests:
+              cpu: 100m
+              memory: 128Mi
+
+            limits:
+              cpu: 500m
+              memory: 512Mi
