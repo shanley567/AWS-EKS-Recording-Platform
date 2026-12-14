@@ -63,7 +63,7 @@ data "aws_iam_policy_document" "s3_gateway_endpoint" {
     ]
   }
 
-    # Permit kube-state-metrics image layers redirected to this S3 bucket.
+  # Permit kube-state-metrics image layers redirected to this S3 bucket.
   statement {
     sid    = "AllowKubernetesRegistryImageLayers"
     effect = "Allow"
