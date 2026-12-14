@@ -1,34 +1,459 @@
-# Reconcile one Station resource into its worker and worker configuration.
-def reconcile_station(station):
-    spec = station["spec"]
-    station_id = spec["id"]
+"""Reconcile Station custom resources into worker Deployments."""
 
-    # Keep resource names predictable and reject mismatched IDs.
-    if station["metadata"]["name"] != station_id:
+import logging
+import os
+import time
+
+import yaml
+from kubernetes import client, config, watch
+from kubernetes.client.rest import ApiException
+
+
+GROUP = "radio.example.com"
+VERSION = "v1alpha1"
+PLURAL = "stations"
+WORKER_SERVICE_ACCOUNT = "synthetic-generator"
+CONFIG_MOUNT_PATH = "/app/stations.yaml"
+
+logger = logging.getLogger("station-controller")
+
+
+def validate_station(station):
+    """Reject invalid Station specs before changing Kubernetes resources."""
+    metadata = station.get("metadata", {})
+    spec = station.get("spec", {})
+    station_name = metadata.get("name", "unknown")
+
+    required = (
+        "id",
+        "name",
+        "stream_url",
+        "country",
+        "genre",
+        "enabled",
+        "segment_duration_seconds",
+    )
+    missing = [field for field in required if field not in spec]
+    if missing:
+        raise ValueError(
+            f"Station {station_name!r} is missing fields: {', '.join(missing)}"
+        )
+
+    if spec["id"] != station_name:
         raise ValueError("Station metadata.name must match spec.id")
 
-    # The existing worker reads station details from /app/stations.yaml.
-    # Create or patch a ConfigMap containing only this station's YAML.
-    ensure_station_configmap(
-        name=f"{station_id}-config",
-        namespace=station["metadata"]["namespace"],
-        station=spec,
-        owner=station["metadata"],
+    for field in ("id", "name", "stream_url", "country", "genre"):
+        if not isinstance(spec[field], str) or not spec[field].strip():
+            raise ValueError(f"Station field {field!r} must be a non-empty string")
+
+    if type(spec["enabled"]) is not bool:
+        raise ValueError("Station field 'enabled' must be a boolean")
+
+    duration = spec["segment_duration_seconds"]
+    if isinstance(duration, bool) or not isinstance(duration, int) or duration < 1:
+        raise ValueError(
+            "Station field 'segment_duration_seconds' must be a positive integer"
+        )
+
+    if not metadata.get("uid"):
+        raise ValueError(f"Station {station_name!r} has no Kubernetes UID")
+
+    if not metadata.get("namespace"):
+        raise ValueError(f"Station {station_name!r} has no namespace")
+
+
+def owner_reference(station):
+    """Build a controller owner reference for generated resources."""
+    metadata = station["metadata"]
+    return {
+        "apiVersion": f"{GROUP}/{VERSION}",
+        "kind": "Station",
+        "name": metadata["name"],
+        "uid": metadata["uid"],
+        "controller": True,
+        "blockOwnerDeletion": False,
+    }
+
+
+def updated_owner_references(existing_references, station):
+    """Add the Station owner reference without taking over another owner."""
+    api_client = client.ApiClient()
+    references = [
+        api_client.sanitize_for_serialization(reference)
+        for reference in (existing_references or [])
+    ]
+    desired = owner_reference(station)
+
+    for reference in references:
+        if reference.get("controller") and reference.get("uid") != desired["uid"]:
+            raise RuntimeError(
+                f"Resource is already controlled by "
+                f"{reference.get('kind')}/{reference.get('name')}"
+            )
+        if reference.get("uid") == desired["uid"]:
+            return references
+
+    return references + [desired]
+
+
+def ensure_station_configmap(core_api, station):
+    """Create or update the worker's one-station YAML ConfigMap."""
+    metadata = station["metadata"]
+    spec = station["spec"]
+    name = f'{spec["id"]}-config'
+    namespace = metadata["namespace"]
+
+    stations_yaml = yaml.safe_dump(
+        {"stations": [spec]},
+        sort_keys=False,
     )
 
-    # Enabled stations get one worker; disabled stations are scaled to zero.
-    ensure_worker_deployment(
-        name=f"{station_id}-worker",
-        namespace=station["metadata"]["namespace"],
-        station=spec,
-        config_map_name=f"{station_id}-config",
-        replicas=1 if spec["enabled"] else 0,
-        owner=station["metadata"],
-    )
+    body = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {
+                "app.kubernetes.io/managed-by": "station-controller",
+                "station-id": spec["id"],
+            },
+            "ownerReferences": [owner_reference(station)],
+        },
+        "data": {"stations.yaml": stations_yaml},
+    }
 
-    # Report what was reconciled so users can inspect kubectl get station.
-    update_station_status(
+    try:
+        current = core_api.read_namespaced_config_map(name, namespace)
+    except ApiException as error:
+        if error.status != 404:
+            raise
+        core_api.create_namespaced_config_map(namespace, body)
+        logger.info("Created ConfigMap %s/%s", namespace, name)
+        return
+
+    references = updated_owner_references(
+        current.metadata.owner_references,
         station,
-        ready=bool(spec["enabled"]),
-        message="Worker reconciled",
     )
+    patch = {}
+
+    if (current.data or {}) != body["data"]:
+        patch["data"] = body["data"]
+
+    if references != [
+        client.ApiClient().sanitize_for_serialization(reference)
+        for reference in (current.metadata.owner_references or [])
+    ]:
+        patch.setdefault("metadata", {})["ownerReferences"] = references
+
+    if patch:
+        core_api.patch_namespaced_config_map(name, namespace, patch)
+        logger.info("Updated ConfigMap %s/%s", namespace, name)
+
+
+def worker_deployment(station):
+    """Render the Deployment while preserving the existing worker contract."""
+    metadata = station["metadata"]
+    spec = station["spec"]
+    name = f'{spec["id"]}-worker'
+    namespace = metadata["namespace"]
+    image = os.environ["WORKER_IMAGE"]
+
+    labels = {
+        "app": "station-worker",
+        "station-id": spec["id"],
+        "app.kubernetes.io/managed-by": "station-controller",
+    }
+
+    return {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": labels,
+            "ownerReferences": [owner_reference(station)],
+        },
+        "spec": {
+            "replicas": 1 if spec["enabled"] else 0,
+            "strategy": {"type": "Recreate"},
+            "selector": {
+                "matchLabels": {
+                    "app": "station-worker",
+                    "station-id": spec["id"],
+                }
+            },
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "serviceAccountName": WORKER_SERVICE_ACCOUNT,
+                    "terminationGracePeriodSeconds": 120,
+                    "containers": [
+                        {
+                            "name": "station-worker",
+                            "image": image,
+                            "imagePullPolicy": "Always",
+                            "ports": [{"name": "http", "containerPort": 8000}],
+                            "env": [
+                                {"name": "STATION_ID", "value": spec["id"]},
+                                {"name": "LEASES_ENABLED", "value": "true"},
+                                {
+                                    "name": "POD_NAME",
+                                    "valueFrom": {
+                                        "fieldRef": {
+                                            "fieldPath": "metadata.name"
+                                        }
+                                    },
+                                },
+                                {
+                                    "name": "STATIONS_CONFIG_PATH",
+                                    "value": CONFIG_MOUNT_PATH,
+                                },
+                                {"name": "OUTPUT_DIR", "value": "/app/output"},
+                                {
+                                    "name": "GENERATION_INTERVAL_SECONDS",
+                                    "value": str(
+                                        spec["segment_duration_seconds"]
+                                    ),
+                                },
+                                {
+                                    "name": "RETRY_BASE_DELAY_SECONDS",
+                                    "value": "30",
+                                },
+                                {
+                                    "name": "MAX_RETRY_DELAY_SECONDS",
+                                    "value": "900",
+                                },
+                                {"name": "MAX_RETRY_ATTEMPTS", "value": "10"},
+                                {"name": "LOG_LEVEL", "value": "INFO"},
+                            ],
+                            "volumeMounts": [
+                                {
+                                    "name": "station-config",
+                                    "mountPath": CONFIG_MOUNT_PATH,
+                                    "subPath": "stations.yaml",
+                                    "readOnly": True,
+                                }
+                            ],
+                            "resources": {
+                                "requests": {"cpu": "100m", "memory": "128Mi"},
+                                "limits": {"cpu": "500m", "memory": "512Mi"},
+                            },
+                            "readinessProbe": {
+                                "httpGet": {"path": "/health/ready", "port": 8000},
+                                "initialDelaySeconds": 5,
+                                "periodSeconds": 10,
+                                "timeoutSeconds": 2,
+                                "failureThreshold": 3,
+                            },
+                            "livenessProbe": {
+                                "httpGet": {"path": "/health/live", "port": 8000},
+                                "initialDelaySeconds": 30,
+                                "periodSeconds": 30,
+                                "timeoutSeconds": 2,
+                                "failureThreshold": 3,
+                            },
+                        }
+                    ],
+                    "volumes": [
+                        {
+                            "name": "station-config",
+                            "configMap": {"name": f'{spec["id"]}-config'},
+                        }
+                    ],
+                },
+            },
+        },
+    }
+
+
+def ensure_worker_deployment(apps_api, station):
+    """Create or update the worker Deployment for a Station."""
+    desired = worker_deployment(station)
+    metadata = station["metadata"]
+    name = desired["metadata"]["name"]
+    namespace = metadata["namespace"]
+
+    try:
+        current = apps_api.read_namespaced_deployment(name, namespace)
+    except ApiException as error:
+        if error.status != 404:
+            raise
+        apps_api.create_namespaced_deployment(namespace, desired)
+        logger.info("Created Deployment %s/%s", namespace, name)
+        return
+
+    expected_selector = desired["spec"]["selector"]["matchLabels"]
+    actual_selector = current.spec.selector.match_labels or {}
+    if actual_selector != expected_selector:
+        raise RuntimeError(
+            f"Deployment {namespace}/{name} has selector {actual_selector}; "
+            f"expected {expected_selector}. Deployment selectors are immutable."
+        )
+
+    references = updated_owner_references(
+        current.metadata.owner_references,
+        station,
+    )
+
+    # Patch the desired spec so changes to station settings or image are applied.
+    apps_api.patch_namespaced_deployment(
+        name,
+        namespace,
+        {
+            "metadata": {
+                "labels": desired["metadata"]["labels"],
+                "ownerReferences": references,
+            },
+            "spec": desired["spec"],
+        },
+    )
+    logger.info("Reconciled Deployment %s/%s", namespace, name)
+
+
+def set_station_status(custom_api, station, ready, message):
+    """Update status only when it has actually changed."""
+    metadata = station["metadata"]
+    generation = metadata.get("generation", 1)
+    status = dict(station.get("status") or {})
+    status.update(
+        {
+            "observedGeneration": generation,
+            "ready": ready,
+            "message": message[:1024],
+        }
+    )
+
+    if status == (station.get("status") or {}):
+        return
+
+    custom_api.patch_namespaced_custom_object_status(
+        group=GROUP,
+        version=VERSION,
+        namespace=metadata["namespace"],
+        plural=PLURAL,
+        name=metadata["name"],
+        body={"status": status},
+    )
+
+
+def reconcile_station(core_api, apps_api, custom_api, station):
+    """Reconcile a Station into its ConfigMap, Deployment, and status."""
+    validate_station(station)
+    spec = station["spec"]
+
+    ensure_station_configmap(core_api, station)
+    ensure_worker_deployment(apps_api, station)
+
+    deployment = apps_api.read_namespaced_deployment(
+        f'{spec["id"]}-worker',
+        station["metadata"]["namespace"],
+    )
+    available = deployment.status.available_replicas or 0
+
+    if not spec["enabled"]:
+        ready = True
+        message = "Station disabled; worker scaled to zero"
+    elif available >= 1:
+        ready = True
+        message = "Worker is available"
+    else:
+        ready = False
+        message = "Worker Deployment reconciled; waiting for an available replica"
+
+    set_station_status(custom_api, station, ready, message)
+
+
+def reconcile_and_report(core_api, apps_api, custom_api, station):
+    """Log per-Station failures and report them through Station status."""
+    name = station.get("metadata", {}).get("name", "unknown")
+    namespace = station.get("metadata", {}).get("namespace", "unknown")
+
+    try:
+        reconcile_station(core_api, apps_api, custom_api, station)
+    except Exception as error:
+        logger.exception("Failed to reconcile Station %s/%s", namespace, name)
+        try:
+            set_station_status(
+                custom_api,
+                station,
+                ready=False,
+                message=f"Reconciliation failed: {error}",
+            )
+        except Exception:
+            logger.exception("Failed to update status for Station %s/%s", namespace, name)
+
+
+def main():
+    """Continuously list and watch Stations in this controller's namespace."""
+    namespace = os.environ.get("POD_NAMESPACE")
+    worker_image = os.environ.get("WORKER_IMAGE")
+
+    if not namespace:
+        raise RuntimeError("POD_NAMESPACE environment variable is required")
+    if not worker_image:
+        raise RuntimeError("WORKER_IMAGE environment variable is required")
+
+    # Use ServiceAccount credentials in a pod and the current kubeconfig locally.
+    if os.getenv("KUBERNETES_SERVICE_HOST"):
+        config.load_incluster_config()
+    else:
+        config.load_kube_config()
+        
+    core_api = client.CoreV1Api()
+    apps_api = client.AppsV1Api()
+    custom_api = client.CustomObjectsApi()
+
+    logger.info(
+        "Starting Station controller in namespace %s; worker image=%s",
+        namespace,
+        worker_image,
+    )
+
+    while True:
+        try:
+            current = custom_api.list_namespaced_custom_object(
+                group=GROUP,
+                version=VERSION,
+                namespace=namespace,
+                plural=PLURAL,
+            )
+
+            for station in current.get("items", []):
+                reconcile_and_report(core_api, apps_api, custom_api, station)
+
+            # Periodically relist to refresh worker availability in Station status.
+            for event in watch.Watch().stream(
+                custom_api.list_namespaced_custom_object,
+                group=GROUP,
+                version=VERSION,
+                namespace=namespace,
+                plural=PLURAL,
+                resource_version=current["metadata"]["resourceVersion"],
+                timeout_seconds=30,
+            ):
+                if event["type"] in ("ADDED", "MODIFIED"):
+                    reconcile_and_report(
+                        core_api,
+                        apps_api,
+                        custom_api,
+                        event["object"],
+                    )
+                elif event["type"] == "ERROR":
+                    raise RuntimeError(f"Kubernetes watch error: {event['object']}")
+
+                # On DELETED, owner references let Kubernetes remove generated
+                # ConfigMaps and Deployments through garbage collection.
+
+        except Exception:
+            logger.exception("Station controller list/watch cycle failed")
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)-8s %(message)s",
+    )
+    main()
