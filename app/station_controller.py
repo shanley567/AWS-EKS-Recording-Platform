@@ -479,6 +479,8 @@ def main():
     core_api = client.CoreV1Api()
     apps_api = client.AppsV1Api()
     custom_api = client.CustomObjectsApi()
+    start_observability_servers()
+
 
     logger.info(
         "Starting Station controller in namespace %s; worker image=%s",
