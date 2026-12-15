@@ -7,7 +7,6 @@ metadata:
 spec:
   id: station-005
   name: BBC Radio 5
-  stream_url: https://example.com/radio5
   country: UK
   genre: Music
   enabled: true

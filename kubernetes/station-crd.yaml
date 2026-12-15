@@ -23,15 +23,37 @@ spec:
           properties:
             spec:
               type: object
-              required: [id, name, stream_url, enabled, segment_duration_seconds]
+              # Require fields the controller uses, so Kubernetes rejects invalid
+              # Station resources before reconciliation begins.
+              required:
+                - id
+                - name
+                - country
+                - genre
+                - enabled
+                - segment_duration_seconds
+
               properties:
-                id: { type: string, pattern: "^[a-z0-9-]+$" }
-                name: { type: string }
-                stream_url: { type: string, format: uri }
-                country: { type: string }
-                genre: { type: string }
-                enabled: { type: boolean }
-                segment_duration_seconds: { type: integer, minimum: 1 }
+                id:
+                  type: string
+                  minLength: 1
+                  pattern: "^[a-z0-9-]+$"
+                name:
+                  type: string
+                  minLength: 1
+                country:
+                  type: string
+                  minLength: 1
+                genre:
+                  type: string
+                  minLength: 1
+                enabled:
+                  type: boolean
+                segment_duration_seconds:
+                  type: integer
+                  minimum: 1
+
+
             status:
               type: object
               properties:
