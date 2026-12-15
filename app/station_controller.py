@@ -60,6 +60,24 @@ def validate_station(station):
     if not metadata.get("namespace"):
         raise ValueError(f"Station {station_name!r} has no namespace")
 
+def ensure_owned_by_station(existing, station, resource_kind):
+    """Refuse to modify resources not already controlled by this Station."""
+    station_uid = station["metadata"]["uid"]
+    references = existing.metadata.owner_references or []
+    controller_references = [
+        reference for reference in references if reference.controller
+    ]
+
+    # Fail closed: never adopt an unowned resource or another Station's resource.
+    if (
+        len(controller_references) != 1
+        or controller_references[0].uid != station_uid
+    ):
+        raise RuntimeError(
+            f"Refusing to adopt {resource_kind} "
+            f"{existing.metadata.namespace}/{existing.metadata.name}; "
+            "it is not controlled by this Station"
+        )
 
 def owner_reference(station):
     """Build a controller owner reference for generated resources."""
@@ -124,6 +142,7 @@ def ensure_station_configmap(core_api, station):
 
     try:
         current = core_api.read_namespaced_config_map(name, namespace)
+        ensure_owned_by_station(current, station, "ConfigMap")
     except ApiException as error:
         if error.status != 404:
             raise
@@ -276,6 +295,7 @@ def ensure_worker_deployment(apps_api, station):
 
     try:
         current = apps_api.read_namespaced_deployment(name, namespace)
+        ensure_owned_by_station(current, station, "Deployment")
     except ApiException as error:
         if error.status != 404:
             raise
