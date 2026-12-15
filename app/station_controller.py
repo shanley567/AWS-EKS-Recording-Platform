@@ -503,6 +503,8 @@ def main():
             # Periodically relist to refresh worker availability in Station status.
             for event in watch.Watch().stream(
                 custom_api.list_namespaced_custom_object,
+                # The successful list confirms the controller can reach the API.
+                controller_ready.set()
                 group=GROUP,
                 version=VERSION,
                 namespace=namespace,
