@@ -406,11 +406,12 @@ def reconcile_station(core_api, apps_api, custom_api, station):
 
 def reconcile_and_report(core_api, apps_api, custom_api, station):
     """Log per-Station failures and report them through Station status."""
-    name = station.get("metadata", {}).get("name", "unknown")
-    namespace = station.get("metadata", {}).get("namespace", "unknown")
+    started_at = time.monotonic()
+    result = "failure"
 
     try:
         reconcile_station(core_api, apps_api, custom_api, station)
+        result = "success"
     except Exception as error:
         logger.exception("Failed to reconcile Station %s/%s", namespace, name)
         try:
@@ -421,7 +422,14 @@ def reconcile_and_report(core_api, apps_api, custom_api, station):
                 message=f"Reconciliation failed: {error}",
             )
         except Exception:
-            logger.exception("Failed to update status for Station %s/%s", namespace, name)
+            logger.exception(
+                "Failed to update status for Station %s/%s",
+                namespace,
+                name,
+            )
+    finally:
+        RECONCILIATIONS.labels(result=result).inc()
+        RECONCILIATION_DURATION.observe(time.monotonic() - started_at)
 
 class HealthHandler(BaseHTTPRequestHandler):
     """Expose process liveness and Kubernetes API readiness."""
@@ -504,7 +512,7 @@ def main():
             for event in watch.Watch().stream(
                 custom_api.list_namespaced_custom_object,
                 # The successful list confirms the controller can reach the API.
-                controller_ready.set()
+                controller_ready.set(),
                 group=GROUP,
                 version=VERSION,
                 namespace=namespace,
