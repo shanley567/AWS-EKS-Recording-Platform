@@ -8,6 +8,26 @@ import yaml
 from kubernetes import client, config, watch
 from kubernetes.client.rest import ApiException
 
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from prometheus_client import Counter, Histogram, start_http_server
+
+
+# Do not label these metrics with station names or URLs; that can create
+# unnecessary high-cardinality or sensitive metric data.
+RECONCILIATIONS = Counter(
+    "station_controller_reconciliations_total",
+    "Station reconciliation attempts by result",
+    ["result"],
+)
+RECONCILIATION_DURATION = Histogram(
+    "station_controller_reconciliation_duration_seconds",
+    "Time spent reconciling one Station",
+)
+
+controller_ready = threading.Event()
+
 
 GROUP = "radio.example.com"
 VERSION = "v1alpha1"
@@ -403,6 +423,42 @@ def reconcile_and_report(core_api, apps_api, custom_api, station):
         except Exception:
             logger.exception("Failed to update status for Station %s/%s", namespace, name)
 
+class HealthHandler(BaseHTTPRequestHandler):
+    """Expose process liveness and Kubernetes API readiness."""
+
+    def do_GET(self):
+        if self.path == "/health/live":
+            status = 200
+            body = b"OK\n"
+        elif self.path == "/health/ready":
+            status = 200 if controller_ready.is_set() else 503
+            body = b"READY\n" if status == 200 else b"NOT READY\n"
+        else:
+            status = 404
+            body = b"Not Found\n"
+
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format_string, *args):
+        # Use the controller logger instead of writing unstructured output.
+        logger.info("Health request: " + format_string, *args)
+
+
+def start_observability_servers():
+    """Start controller health and Prometheus metrics endpoints."""
+    health_server = ThreadingHTTPServer(("0.0.0.0", 8080), HealthHandler)
+    threading.Thread(
+        target=health_server.serve_forever,
+        name="controller-health",
+        daemon=True,
+    ).start()
+
+    # Prometheus client serves its standard metrics endpoint on port 8001.
+    start_http_server(8001)
 
 def main():
     """Continuously list and watch Stations in this controller's namespace."""
