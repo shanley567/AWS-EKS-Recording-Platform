@@ -527,6 +527,8 @@ def main():
 
         except Exception:
             logger.exception("Station controller list/watch cycle failed")
+            # Make readiness fail until the next successful API list.
+            controller_ready.clear()
             time.sleep(5)
 
 
