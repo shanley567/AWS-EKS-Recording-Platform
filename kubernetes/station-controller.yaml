@@ -5,6 +5,10 @@ metadata:
   name: station-controller
   namespace: radio-platform
 spec:
+  # The controller has one replica and no leader election; replace it
+  # sequentially instead of requiring a surge pod the nodes cannot fit.
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
@@ -18,7 +22,7 @@ spec:
       containers:
         - name: controller
           # Push an image that includes app/station_controller.py.
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.8.5
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.8.7
           imagePullPolicy: Always
           command: ["python", "station_controller.py"]
           env:

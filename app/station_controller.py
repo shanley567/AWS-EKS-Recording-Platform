@@ -508,15 +508,17 @@ def main():
             for station in current.get("items", []):
                 reconcile_and_report(core_api, apps_api, custom_api, station)
 
-            # Periodically relist to refresh worker availability in Station status.
-            for event in watch.Watch().stream(
-                custom_api.list_namespaced_custom_object,
-                # The successful list confirms the controller can reach the API.
-                controller_ready.set(),
-                group=GROUP,
-                version=VERSION,
-                namespace=namespace,
-                plural=PLURAL,
+            # Bind the Station API arguments in a callback. The watch client
+            # adds watch-specific kwargs, avoiding duplicate group arguments.
+            station_watch = watch.Watch()
+            for event in station_watch.stream(
+                lambda **watch_kwargs: custom_api.list_namespaced_custom_object(
+                    group=GROUP,
+                    version=VERSION,
+                    namespace=namespace,
+                    plural=PLURAL,
+                    **watch_kwargs,
+                ),
                 resource_version=current["metadata"]["resourceVersion"],
                 timeout_seconds=30,
             ):
