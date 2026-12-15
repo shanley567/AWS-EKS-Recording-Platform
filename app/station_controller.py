@@ -24,25 +24,24 @@ def validate_station(station):
     spec = station.get("spec", {})
     station_name = metadata.get("name", "unknown")
 
+    # These are the fields required to configure a synthetic station worker.
     required = (
         "id",
         "name",
-        "stream_url",
         "country",
         "genre",
         "enabled",
         "segment_duration_seconds",
     )
+
+    # Reject missing or empty station metadata before creating resources.
     missing = [field for field in required if field not in spec]
     if missing:
         raise ValueError(
             f"Station {station_name!r} is missing fields: {', '.join(missing)}"
         )
 
-    if spec["id"] != station_name:
-        raise ValueError("Station metadata.name must match spec.id")
-
-    for field in ("id", "name", "stream_url", "country", "genre"):
+    for field in ("id", "name", "country", "genre"):
         if not isinstance(spec[field], str) or not spec[field].strip():
             raise ValueError(f"Station field {field!r} must be a non-empty string")
 
