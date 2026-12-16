@@ -1,4 +1,4 @@
-# Declare station-001's desired state for the controller.
+# Declare station-005's desired state for the controller.
 apiVersion: radio.example.com/v1alpha1
 kind: Station
 metadata:

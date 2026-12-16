@@ -1,0 +1,12 @@
+apiVersion: radio.example.com/v1alpha1
+kind: Station
+metadata:
+  name: station-006
+  namespace: radio-platform
+spec:
+  id: station-006
+  name: Synthetic Test Station 006
+  country: UK
+  genre: Music
+  enabled: true
+  segment_duration_seconds: 60
