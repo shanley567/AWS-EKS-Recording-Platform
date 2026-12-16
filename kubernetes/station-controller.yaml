@@ -22,7 +22,7 @@ spec:
       containers:
         - name: controller
           # Push an image that includes app/station_controller.py.
-          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.8.7
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.8.9
           imagePullPolicy: Always
           command: ["python", "station_controller.py"]
           env:
@@ -34,7 +34,7 @@ spec:
 
              # Image to use for the station worker Deployments it creates.
             - name: WORKER_IMAGE
-              value: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.8.5
+              value: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.8.9
 
           resources:
             requests:
