@@ -238,6 +238,57 @@ yes
 
 ---
 
+# Dynamic Station Controller (Phase 14)
+
+The controller manages Station custom resources by creating a per-station
+ConfigMap and worker Deployment. The worker ServiceAccount and Lease RBAC must
+already exist. This synthetic-only workflow does not require `stream_url`.
+
+Apply the CRD and wait until Kubernetes has registered it:
+
+```powershell
+kubectl apply -f kubernetes/station-crd.yaml
+kubectl wait `
+  --for=condition=Established `
+  crd/stations.radio.example.com `
+  --timeout=60s
+```
+
+```powershell
+kubectl apply -f kubernetes/station-controller-rbac.yaml
+kubectl apply -f kubernetes/station-controller.yaml
+kubectl rollout status deployment/station-controller `
+  -n radio-platform `
+  --timeout=180s
+```
+
+```powershell
+kubectl apply -f kubernetes/stations/
+```
+
+```powershell
+kubectl get station station-006 -n radio-platform -o yaml
+kubectl get configmap station-006-config -n radio-platform
+kubectl rollout status deployment/station-006-worker `
+  -n radio-platform `
+  --timeout=300s
+kubectl get pods -n radio-platform -l station-id=station-006
+```
+
+```powershell
+$WorkerPod = kubectl get pod `
+  -n radio-platform `
+  -l station-id=station-006 `
+  -o jsonpath="{.items[0].metadata.name}"
+
+kubectl logs $WorkerPod -n radio-platform `
+  -c station-worker `
+  --since=15m |
+  Select-String "Lease acquired|Recording upload successful|Manifest upload successful"
+```
+
+
+
 # 9. Deploy Station Configuration
 
 ```powershell

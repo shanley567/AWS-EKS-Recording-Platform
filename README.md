@@ -37,50 +37,50 @@ The platform currently generates synthetic recording metadata, writes recording 
 
 # Project Status
 
-| Area | Status |
-|---|---|
-| AWS infrastructure provisioned with Terraform | ✅ Implemented |
-| Amazon EKS cluster and managed node group | ✅ Implemented |
-| Containerized Python generator | ✅ Implemented |
-| Kubernetes station worker deployments | ✅ Implemented |
-| IRSA workload identity | ✅ Implemented |
-| Amazon S3 recording delivery | ✅ Implemented |
-| Kubernetes Station Leases | ✅ Implemented |
-| Station Lease RBAC | ✅ Implemented |
-| Lease acquisition and renewal | ✅ Implemented |
-| Lease ownership generations | ✅ Implemented |
-| Worker-side stale-worker rejection | ✅ Implemented |
-| Recording manifests | ✅ Implemented |
-| Manifest SHA-256 validation | ✅ Implemented |
-| Lease and recording Prometheus metrics | ✅ Implemented |
-| Configuration-driven station processing | ✅ Implemented |
-| Terraform validation in GitHub Actions | ✅ Implemented |
-| Docker build validation in GitHub Actions | ✅ Implemented |
-| Prometheus application metrics | ✅ Implemented |
-| Grafana dashboards | ✅ Implemented |
-| Kubernetes liveness and readiness probes | ✅ Implemented |
-| Non-root container execution | ✅ Implemented |
-| Graceful Lease release | ✅ Implemented |
-| Operational runbooks | ✅ Implemented |
-| Prometheus alert rules | ✅ Implemented |
-| Recording freshness monitoring | ✅ Implemented |
-| Recording-gap detection | ✅ Implemented |
-| Upload retry workflows | ✅ Implemented |
-| Recovery backlog monitoring | ✅ Implemented |
-| Spool health dashboards | ✅ Implemented |
-| Multi-node EKS validation | ✅ Implemented |
-| Persistent-volume-backed upload spool | Planned |
-| AlertManager integration | Planned |
-| Storage-side conditional fencing | Planned |
-| S3 Gateway Endpoint | Implemented |
-| Dynamic station controller | Planned |
-| Multi-AZ recovery | Planned |
-| Network Policy enforcement | Planned |
-| Image signing and admission verification | Planned |
-| Trivy and OPA/Gatekeeper controls | Planned |
-| Secret rotation | Planned |
-| Dedicated recording-gap reconciliation service | Planned |
-| Secondary-stream failover and overlap reconciliation | Planned |
+| Area                                                 | Status         |
+| ---------------------------------------------------- | -------------- |
+| AWS infrastructure provisioned with Terraform        | ✅ Implemented |
+| Amazon EKS cluster and managed node group            | ✅ Implemented |
+| Containerized Python generator                       | ✅ Implemented |
+| Kubernetes station worker deployments                | ✅ Implemented |
+| IRSA workload identity                               | ✅ Implemented |
+| Amazon S3 recording delivery                         | ✅ Implemented |
+| Kubernetes Station Leases                            | ✅ Implemented |
+| Station Lease RBAC                                   | ✅ Implemented |
+| Lease acquisition and renewal                        | ✅ Implemented |
+| Lease ownership generations                          | ✅ Implemented |
+| Worker-side stale-worker rejection                   | ✅ Implemented |
+| Recording manifests                                  | ✅ Implemented |
+| Manifest SHA-256 validation                          | ✅ Implemented |
+| Lease and recording Prometheus metrics               | ✅ Implemented |
+| Configuration-driven station processing              | ✅ Implemented |
+| Terraform validation in GitHub Actions               | ✅ Implemented |
+| Docker build validation in GitHub Actions            | ✅ Implemented |
+| Prometheus application metrics                       | ✅ Implemented |
+| Grafana dashboards                                   | ✅ Implemented |
+| Kubernetes liveness and readiness probes             | ✅ Implemented |
+| Non-root container execution                         | ✅ Implemented |
+| Graceful Lease release                               | ✅ Implemented |
+| Operational runbooks                                 | ✅ Implemented |
+| Prometheus alert rules                               | ✅ Implemented |
+| Recording freshness monitoring                       | ✅ Implemented |
+| Recording-gap detection                              | ✅ Implemented |
+| Upload retry workflows                               | ✅ Implemented |
+| Recovery backlog monitoring                          | ✅ Implemented |
+| Spool health dashboards                              | ✅ Implemented |
+| Multi-node EKS validation                            | ✅ Implemented |
+| Persistent-volume-backed upload spool                | Planned        |
+| AlertManager integration                             | Planned        |
+| Storage-side conditional fencing                     | Planned        |
+| S3 Gateway Endpoint                                  | ✅ Implemented |
+| Dynamic station controller                           | ✅ Implemented |
+| Multi-AZ recovery                                    | Planned        |
+| Network Policy enforcement                           | Planned        |
+| Image signing and admission verification             | Planned        |
+| Trivy and OPA/Gatekeeper controls                    | Planned        |
+| Secret rotation                                      | Planned        |
+| Dedicated recording-gap reconciliation service       | Planned        |
+| Secondary-stream failover and overlap reconciliation | Planned        |
 
 ---
 
@@ -303,12 +303,12 @@ station-001-worker-<pod-name>
 
 ## Lease Metrics
 
-| Metric | Description |
-|---|---|
-| `lease_acquisition_success_total` | Successful station Lease acquisitions |
-| `lease_acquisition_failure_total` | Failed or denied acquisition attempts |
-| `lease_renewal_total` | Successful Lease renewals |
-| `lease_owner` | Worker-reported ownership state for a station |
+| Metric                              | Description                                   |
+| ----------------------------------- | --------------------------------------------- |
+| `lease_acquisition_success_total` | Successful station Lease acquisitions         |
+| `lease_acquisition_failure_total` | Failed or denied acquisition attempts         |
+| `lease_renewal_total`             | Successful Lease renewals                     |
+| `lease_owner`                     | Worker-reported ownership state for a station |
 
 Example Prometheus renewals:
 
@@ -368,11 +368,13 @@ During shutdown:
 This allows rollouts and pod replacement without waiting for Lease expiry.
 
 ---
+
 # Fencing Tokens & Ownership Generations
 
 Used Lease.spec.leaseTransitions as a station Lease ownership generation.
 
 ## Generation Behavior
+
 - A new Lease begins with generation 0.
 - A renewal preserves the current generation.
 - Taking over another holder advances the generation.
@@ -381,6 +383,7 @@ Used Lease.spec.leaseTransitions as a station Lease ownership generation.
 - A worker that cannot verify current ownership stops recording and becomes non-ready.
 
 ## Lease Parameters
+
 - Lease duration: 60 seconds
 - Renewal interval: 30 seconds
 - Holder identity: `station-<number>-worker-<pod-name>`
@@ -388,6 +391,7 @@ Used Lease.spec.leaseTransitions as a station Lease ownership generation.
 - Generation source: `Lease.spec.leaseTransitions`
 
 ## Generation-Related Metrics
+
 | Metric	Description
 | lease_ownership_generation	Ownership generation observed by the station worker
 | lease_takeover_total	Successful acquisitions that advanced the generation
@@ -396,9 +400,11 @@ Used Lease.spec.leaseTransitions as a station Lease ownership generation.
 | lease_acquisition_failure_total	Failed or denied acquisition attempts
 
 # Recording Metadata
+
 Recordings and retry metadata carry the current generation.
 
 Example recording:
+
 ```text
 {
   "schema_version": 2,
@@ -412,7 +418,9 @@ Example recording:
   "status": "SUCCESS"
 }
 ```
+
 Example retry metadata:
+
 ```text
 {
   "retry_count": 0,
@@ -421,10 +429,13 @@ Example retry metadata:
   "ownership_generation": 2
 }
 ```
+
 # Recording Manifests
+
 A recording manifest describes a recording and serves as its completion marker.
 
 ## Manifest Responsibilities
+
 - Stable recording ID
 - Station identity
 - Recording creation timestamp
@@ -435,6 +446,7 @@ A recording manifest describes a recording and serves as its completion marker.
 - Manifest schema version
 
 Example manifest:
+
 ```JSON
 {
   "manifest_schema_version": 1,
@@ -447,7 +459,9 @@ Example manifest:
   "s3_object_key": "station-001/2026/12/02/16/1796228929425605256-g2.json"
 }
 ```
+
 ## Manifest Upload Flow
+
 ```text
 Generate recording
         │
@@ -469,23 +483,29 @@ Upload manifest object
         ▼
 Remove local recording, retry, and manifest files
 ```
+
 The recording object is uploaded first. The manifest is uploaded last, making its presence the completion marker.
 
 The S3 layout is:
+
 ```text
 station-001/<year>/<month>/<day>/<hour>/<recording>.json
 station-001/<year>/<month>/<day>/<hour>/<recording>.json.manifest.json
 ```
 
 # Kubernetes Station Leases
+
 ## Lease Naming
+
 Each station uses its station ID as the Kubernetes Lease name:
+
 ```text
 lease/station-001
 lease/station-002
 lease/station-003
 lease/station-004
 ```
+
 ## Lease Parameters
 
 - Current Lease duration: `60 seconds`
@@ -494,10 +514,13 @@ lease/station-004
 - Namespace: `radio-platform`
 
 ## Lease Manager
+
 The Lease implementation is located at:
+
 ```text
 app/lease_manager.py
 ```
+
 It provides:
 
 - `acquire()`
@@ -508,14 +531,18 @@ It provides:
 - Takeover tracking
 
 ## Lease RBAC
+
 kubernetes/lease-rbac.yaml creates:
+
 ```text
 Role: station-lease-manager
 RoleBinding: station-lease-manager
 Namespace: radio-platform
 ServiceAccount: synthetic-generator
 ```
+
 The role permits:
+
 ```text
 get
 list
@@ -523,11 +550,15 @@ watch
 create
 update
 ```
+
 against:
+
 ```text
 coordination.k8s.io/leases
 ```
+
 ## Graceful Shutdown
+
 Station workers handle:
 
 - SIGTERM
@@ -659,22 +690,22 @@ The Service provides four pod endpoints on port `8000`.
 
 # Application Metrics
 
-| Metric | Description |
-|---|---|
-| `recordings_generated_total` | Total synthetic recordings generated |
-| `s3_upload_success_total` | Successful S3 uploads |
-| `s3_upload_failure_total` | Failed S3 uploads |
-| `latest_recording_timestamp` | Latest generated recording timestamp |
+| Metric                                 | Description                           |
+| -------------------------------------- | ------------------------------------- |
+| `recordings_generated_total`         | Total synthetic recordings generated  |
+| `s3_upload_success_total`            | Successful S3 uploads                 |
+| `s3_upload_failure_total`            | Failed S3 uploads                     |
+| `latest_recording_timestamp`         | Latest generated recording timestamp  |
 | `latest_successful_upload_timestamp` | Latest successful S3 upload timestamp |
-| `upload_duration_seconds` | S3 upload duration |
-| `generation_cycle_duration_seconds` | Generation cycle duration |
-| `spool_files_pending` | Files waiting for upload |
-| `spool_oldest_file_age_seconds` | Age of oldest spool file |
-| `upload_retries_total` | Upload retry attempts |
-| `lease_acquisition_success_total` | Successful Lease acquisitions |
-| `lease_acquisition_failure_total` | Failed Lease acquisition attempts |
-| `lease_renewal_total` | Successful Lease renewals |
-| `lease_owner` | Worker-reported Lease ownership state |
+| `upload_duration_seconds`            | S3 upload duration                    |
+| `generation_cycle_duration_seconds`  | Generation cycle duration             |
+| `spool_files_pending`                | Files waiting for upload              |
+| `spool_oldest_file_age_seconds`      | Age of oldest spool file              |
+| `upload_retries_total`               | Upload retry attempts                 |
+| `lease_acquisition_success_total`    | Successful Lease acquisitions         |
+| `lease_acquisition_failure_total`    | Failed Lease acquisition attempts     |
+| `lease_renewal_total`                | Successful Lease renewals             |
+| `lease_owner`                        | Worker-reported Lease ownership state |
 
 Health endpoints:
 
@@ -715,7 +746,6 @@ Validated capabilities include:
 - Pod restart behavior
 - Service endpoint discovery
 - Kubernetes liveness and readiness probes
-
 - Replacement pod station-001 acquisition
 - Lease takeover from generation 1 to generation 2
 - Worker reporting its acquired generation
@@ -725,7 +755,6 @@ Validated capabilities include:
 - S3 object metadata containing ownership-generation: "2"
 - Successful S3 upload after takeover
 - One active holder for a station Lease
-
 - Manifest JSON creation
 - Manifest JSON round trips
 - SHA-256 checksum generation
@@ -872,18 +901,18 @@ Implemented controls include:
 
 # Release Milestones
 
-| Release | Capability |
-|---|---|
-| v0.5.7 | Alerting, observability, IRSA and health probes |
-| v0.6.2 | Recording freshness monitoring |
-| v0.6.3 | Recording-gap detection |
-| v0.7.0 | Upload recovery concepts and runtime configuration |
-| v0.7.1 | Cluster-health dashboards |
-| v0.7.4 | Four station workers, Kubernetes Leases and Lease metrics |
-| v0.7.5 | Graceful shutdowns enabled |
-| v0.8.0 | Split generator into separate modules |
-| v0.8.1 | Fencing tokens and ownership generations |
-| v0.8.2 | Recording manifests |
+| Release | Capability                                                |
+| ------- | --------------------------------------------------------- |
+| v0.5.7  | Alerting, observability, IRSA and health probes           |
+| v0.6.2  | Recording freshness monitoring                            |
+| v0.6.3  | Recording-gap detection                                   |
+| v0.7.0  | Upload recovery concepts and runtime configuration        |
+| v0.7.1  | Cluster-health dashboards                                 |
+| v0.7.4  | Four station workers, Kubernetes Leases and Lease metrics |
+| v0.7.5  | Graceful shutdowns enabled                                |
+| v0.8.0  | Split generator into separate modules                     |
+| v0.8.1  | Fencing tokens and ownership generations                  |
+| v0.8.2  | Recording manifests                                       |
 
 ---
 
@@ -974,13 +1003,22 @@ Implemented controls include:
 - Measure NAT data-processing cost and traffic before and after the change.
 - Document cost, security, and architecture trade-offs.
 
-## Phase 14 - Dynamic Station Controller — Planned
+## Phase 14 - Dynamic Station Controller — In Progress
 
-- Define station desired state and configuration.
-- Reconcile station configuration and worker Deployments.
-- Add controller RBAC, health checks, and metrics.
-- Validate idempotency, invalid configuration handling, and safe station deletion.
-- Support registering and managing secondary-stream sources.
+Implemented and verified in the development EKS cluster:
+
+- Station custom resources reconcile into per-station ConfigMaps and worker Deployments.
+- Synthetic station configuration can omit `stream_url`.
+- Station 005 and Station 006 workers became Ready and uploaded recording and manifest objects.
+- Deleting the Station 005 worker pod caused Kubernetes to replace it; the replacement took over the Lease at generation 1 and resumed uploads.
+
+Remaining validation before calling Phase 14 complete:
+
+- Add automated tests for controller reconciliation idempotency, invalid Station specs, and safe deletion/ownership behavior.
+- Confirm controller health and metrics are exposed and collected as intended.
+- Document and validate deletion behavior for a Station custom resource.
+
+Real-stream capture and secondary-stream failover are out of scope for this synthetic-only phase.
 
 ## Phase 15 - Multi-AZ Recovery and Durable Spool — Planned
 
@@ -1012,11 +1050,11 @@ We discussed the current project and identified two areas for future development
 
 ## 1. NAT Gateway Cost and Streaming Traffic - Completed
 
+### NAT Gateway Costs
 
-### NAT Gateway Costs 
-| Price per NAT gateway ($/hour) | Price per GB data processed ($) |
-|---|---|
-| $0.05 | $0.05 |
+| Price per NAT gateway ($/hour) | Price per GB data processed ($) |       |
+| ------------------------------------------------------------------ | ----- |
+| $0.05                                                              | $0.05 |
 
 Terraform now creates an S3 Gateway Endpoint associated with the VPC's private route tables. Its endpoint policy permits the S3 actions needed for recording uploads and multipart uploads. S3 traffic to the recordings bucket uses this private path rather than traversing a NAT Gateway.
 NAT Gateways are useful for prototypes and low-volume workloads, but their hourly and data-processing charges can become significant for larger, continuously streaming workloads.
