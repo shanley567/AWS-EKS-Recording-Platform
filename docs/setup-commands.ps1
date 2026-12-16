@@ -33,8 +33,7 @@ $ClusterName = "radio-platform"
 $Namespace = "radio-platform"
 $ExpectedAccount = "548722508417"
 $RepositoryName = "synthetic-generator"
-$StaticWorkerImageTag = "v0.8.2"
-$ControllerImageTag = "v0.8.9"
+$ImageTag = "v0.8.9"
 $BucketName = "jsp-radio-recordings-bucket-2026-demo"
 
 # ------------------------------------------------------------
@@ -151,26 +150,36 @@ foreach ($SubnetId in $PrivateSubnetIds) {
 }
 
 # ------------------------------------------------------------
-# Verify Container Images
+# ECR
 # ------------------------------------------------------------
 
-Write-Step "Verify ECR Images"
+Write-Step "Verifying ECR"
 
-foreach ($ImageTag in @($StaticWorkerImageTag, $ControllerImageTag)) {
-    $ImageStatus = aws ecr describe-images `
-        --repository-name $RepositoryName `
-        --image-ids "imageTag=$ImageTag" `
-        --region $Region `
-        --query "imageDetails[0].imageStatus" `
-        --output text
-    Test-LastExitCode "Check ECR image $RepositoryName`:$ImageTag"
+aws ecr describe-repositories `
+    --repository-names $RepositoryName `
+    --region $Region|
+    Select-String '"repositories"' -Context 0,12
 
-    if ($ImageStatus -ne "ACTIVE") {
-        throw "ECR image $RepositoryName`:$ImageTag is not ACTIVE."
-    }
+Write-Step "Docker Login"
 
-    Write-Host "Verified ECR image: $RepositoryName`:$ImageTag" -ForegroundColor Green
-}
+aws ecr get-login-password `
+    --region $Region |
+docker login `
+    --username AWS `
+    --password-stdin `
+    $ExpectedAccount.dkr.ecr.$Region.amazonaws.com
+Test-LastExitCode "Docker login"
+
+Write-Step "Push Container"
+
+$RepositoryUri = "$ExpectedAccount.dkr.ecr.$Region.amazonaws.com/$RepositoryName"
+$ImageUri = "$RepositoryUri`:$ImageTag"
+
+docker push $ImageUri
+
+aws ecr describe-images `
+    --repository-name $RepositoryName |
+    Select-String '"imageTags"' -Context 0,2
 
 # ------------------------------------------------------------
 # Base Kubernetes Resources
@@ -188,7 +197,7 @@ Write-Step "Deploy Worker ServiceAccount"
 kubectl apply -f kubernetes/serviceaccount.yaml
 Test-LastExitCode "Apply worker ServiceAccount"
 
-$ServiceAccountJson = kubectl get serviceaccount synthetic-generator `
+$ServiceAccountJson = kubectl get serviceaccount $RepositoryName `
     -n $Namespace `
     -o json
 Test-LastExitCode "Read worker ServiceAccount"
@@ -197,7 +206,7 @@ $ServiceAccount = $ServiceAccountJson | ConvertFrom-Json
 $RoleArn = $ServiceAccount.metadata.annotations.'eks.amazonaws.com/role-arn'
 
 if (-not $RoleArn) {
-    throw "ServiceAccount synthetic-generator is missing its IRSA role annotation."
+    throw "ServiceAccount $RepositoryName is missing its IRSA role annotation."
 }
 
 Write-Host "Worker IRSA role: $RoleArn" -ForegroundColor Green
@@ -209,7 +218,7 @@ Test-LastExitCode "Apply worker Lease RBAC"
 
 foreach ($Verb in @("get", "create", "update")) {
     $Permission = kubectl auth can-i $Verb leases.coordination.k8s.io `
-        --as=system:serviceaccount:${Namespace}:synthetic-generator `
+        --as=system:serviceaccount:${Namespace}:$RepositoryName `
         -n $Namespace
     Test-LastExitCode "Check worker Lease permission: $Verb"
 
@@ -221,59 +230,13 @@ foreach ($Verb in @("get", "create", "update")) {
 Write-Host "Worker Lease permissions verified." -ForegroundColor Green
 
 # ------------------------------------------------------------
-# Station Configuration and Storage
-# ------------------------------------------------------------
-
-Write-Step "Deploy Static Station Configuration"
-
-kubectl apply -f kubernetes/stations-configmap.yaml
-Test-LastExitCode "Apply static station ConfigMap"
-
-kubectl get configmap station-config -n $Namespace
-Test-LastExitCode "Verify static station ConfigMap"
-
-Write-Step "Deploy Storage Claim"
-
-kubectl apply -f kubernetes/persistent-volume-claim.yaml
-Test-LastExitCode "Apply generator storage claim"
-
-kubectl get pvc -n $Namespace
-Test-LastExitCode "List storage claims"
-
-Write-Host "The current worker manifests do not mount generator-storage; worker output remains container-local." -ForegroundColor Yellow
-
-# ------------------------------------------------------------
-# Static Workers: Stations 001-004
-# ------------------------------------------------------------
-
-Write-Step "Deploy Static Station Workers"
-
-kubectl apply -f kubernetes/station-worker.yaml
-Test-LastExitCode "Apply static station workers"
-
-$StaticDeployments = @(
-    "station-001-worker",
-    "station-002-worker",
-    "station-003-worker",
-    "station-004-worker"
-)
-
-foreach ($Deployment in $StaticDeployments) {
-    kubectl rollout status `
-        deployment/$Deployment `
-        -n $Namespace `
-        --timeout=300s
-    Test-LastExitCode "Wait for $Deployment rollout"
-}
-
-# ------------------------------------------------------------
 # Service
 # ------------------------------------------------------------
 
 Write-Step "Deploy Worker Service"
 
 kubectl apply -f kubernetes/service.yaml
-Test-LastExitCode "Apply synthetic-generator Service"
+Test-LastExitCode "Apply $RepositoryName Service"
 
 kubectl get service synthetic-generator -n $Namespace
 Test-LastExitCode "Verify synthetic-generator Service"

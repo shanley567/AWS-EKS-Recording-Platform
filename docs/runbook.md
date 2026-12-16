@@ -287,8 +287,6 @@ kubectl logs $WorkerPod -n radio-platform `
   Select-String "Lease acquired|Recording upload successful|Manifest upload successful"
 ```
 
-
-
 # 9. Deploy Station Configuration
 
 ```powershell
