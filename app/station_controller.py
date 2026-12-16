@@ -139,6 +139,7 @@ def ensure_station_configmap(core_api, station):
     spec = station["spec"]
     name = f'{spec["id"]}-config'
     namespace = metadata["namespace"]
+    
 
     stations_yaml = yaml.safe_dump(
         {"stations": [spec]},
@@ -508,8 +509,7 @@ def main():
             for station in current.get("items", []):
                 reconcile_and_report(core_api, apps_api, custom_api, station)
 
-            # Bind the Station API arguments in a callback. The watch client
-            # adds watch-specific kwargs, avoiding duplicate group arguments.
+            # Bind Station API arguments in a callback before passing it to the watch.
             station_watch = watch.Watch()
             for event in station_watch.stream(
                 lambda **watch_kwargs: custom_api.list_namespaced_custom_object(
@@ -522,6 +522,7 @@ def main():
                 resource_version=current["metadata"]["resourceVersion"],
                 timeout_seconds=30,
             ):
+                # Keep the existing event handling here.
                 if event["type"] in ("ADDED", "MODIFIED"):
                     reconcile_and_report(
                         core_api,
