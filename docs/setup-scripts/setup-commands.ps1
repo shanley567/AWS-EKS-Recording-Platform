@@ -23,8 +23,8 @@ function Test-LastExitCode {
     }
 }
 
-# Resolve the repository root from this script's location in docs/.
-$RepositoryRoot = Split-Path -Parent $PSScriptRoot
+# Resolve the repository root from docs/setup-scripts/.
+$RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $TerraformDirectory = Join-Path $RepositoryRoot "terraform"
 $StationDirectory = Join-Path $RepositoryRoot "kubernetes\stations"
 
