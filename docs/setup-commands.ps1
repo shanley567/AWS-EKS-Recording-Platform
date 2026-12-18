@@ -150,36 +150,71 @@ foreach ($SubnetId in $PrivateSubnetIds) {
 }
 
 # ------------------------------------------------------------
-# ECR
+# ECR: Build, Login, and Push
 # ------------------------------------------------------------
 
-Write-Step "Verifying ECR"
+Write-Step "Build and Push Container"
 
-aws ecr describe-repositories `
+# Ensure the Docker build context and relative paths are from the repository root.
+Set-Location $RepositoryRoot
+
+$RegistryUri = "${ExpectedAccount}.dkr.ecr.${Region}.amazonaws.com"
+$RepositoryUri = "${RegistryUri}/${RepositoryName}"
+$LocalImage = "${RepositoryName}:${ImageTag}"
+$ImageUri = "${RepositoryUri}:${ImageTag}"
+
+# Confirm that Terraform created the ECR repository.
+$ExistingRepositoryUri = aws ecr describe-repositories `
     --repository-names $RepositoryName `
-    --region $Region|
-    Select-String '"repositories"' -Context 0,12
+    --region $Region `
+    --query "repositories[0].repositoryUri" `
+    --output text
+Test-LastExitCode "Verify ECR repository"
 
-Write-Step "Docker Login"
+if ($ExistingRepositoryUri -ne $RepositoryUri) {
+    throw "ECR repository URI mismatch. Expected '$RepositoryUri', received '$ExistingRepositoryUri'."
+}
 
-aws ecr get-login-password `
-    --region $Region |
-docker login `
-    --username AWS `
-    --password-stdin `
-    $ExpectedAccount.dkr.ecr.$Region.amazonaws.com
-Test-LastExitCode "Docker login"
+# Build from the application directory, tagging the image locally.
+docker build `
+    --tag $LocalImage `
+    .\app
+Test-LastExitCode "Build container image"
 
-Write-Step "Push Container"
+# Retrieve the ECR password, then send it through stdin to Docker.
+$EcrPassword = aws ecr get-login-password --region $Region
+Test-LastExitCode "Get ECR login password"
 
-$RepositoryUri = "$ExpectedAccount.dkr.ecr.$Region.amazonaws.com/$RepositoryName"
-$ImageUri = "$RepositoryUri`:$ImageTag"
+if ([string]::IsNullOrWhiteSpace($EcrPassword)) {
+    throw "AWS returned an empty ECR login password."
+}
+
+try {
+    $EcrPassword | docker login `
+        --username AWS `
+        --password-stdin `
+        $RegistryUri
+    Test-LastExitCode "Docker login"
+}
+finally {
+    Remove-Variable EcrPassword -ErrorAction SilentlyContinue
+}
+
+# Tag and push the image to the explicit ECR registry and repository.
+docker tag $LocalImage $ImageUri
+Test-LastExitCode "Tag container image for ECR"
 
 docker push $ImageUri
+Test-LastExitCode "Push container image to ECR"
 
+# Confirm that the pushed tag is available.
 aws ecr describe-images `
-    --repository-name $RepositoryName |
-    Select-String '"imageTags"' -Context 0,2
+    --repository-name $RepositoryName `
+    --image-ids "imageTag=$ImageTag" `
+    --region $Region `
+    --query "imageDetails[0].{tag:imageTags[0],status:imageStatus,digest:imageDigest}" `
+    --output table
+Test-LastExitCode "Verify pushed ECR image"
 
 # ------------------------------------------------------------
 # Base Kubernetes Resources
@@ -411,14 +446,55 @@ kubectl logs deployment/station-controller `
     --tail=50
 Test-LastExitCode "Read Station controller logs"
 
-Write-Host ""
-Write-Host "Recent station-001 S3 objects:" -ForegroundColor Yellow
-aws s3api list-objects-v2 `
-    --bucket $BucketName `
-    --prefix "station-001/" `
-    --query "sort_by(Contents,&LastModified)[-10:].{Key:Key,LastModified:LastModified,Size:Size}" `
-    --output table
-Test-LastExitCode "List recent S3 objects"
+Write-Step "Recent S3 Objects for Active Stations"
+
+$StationsJson = kubectl get stations `
+    -n $Namespace `
+    -o json
+Test-LastExitCode "Get Station resources"
+
+$StationResources = $StationsJson | ConvertFrom-Json
+$ActiveStations = @(
+    $StationResources.items |
+        Where-Object {
+            $_.spec.enabled -eq $true -and $_.status.ready -eq $true
+        }
+)
+
+if ($ActiveStations.Count -eq 0) {
+    Write-Host "No enabled, ready Stations found." -ForegroundColor Yellow
+}
+else {
+    foreach ($Station in $ActiveStations) {
+        $StationId = $Station.spec.id
+        $Prefix = "$StationId/"
+
+        Write-Host ""
+        Write-Host "Last 4 S3 objects for ${StationId}:" -ForegroundColor Yellow
+
+        $ObjectsJson = aws s3api list-objects-v2 `
+            --bucket $BucketName `
+            --prefix $Prefix `
+            --output json
+        Test-LastExitCode "List S3 objects for $StationId"
+
+        $S3Response = $ObjectsJson | ConvertFrom-Json
+        $RecentObjects = @(
+            $S3Response.Contents |
+                Sort-Object LastModified -Descending |
+                Select-Object -First 4
+        )
+
+        if ($RecentObjects.Count -eq 0) {
+            Write-Host "No objects found under s3://$BucketName/$Prefix" -ForegroundColor DarkYellow
+        }
+        else {
+            $RecentObjects |
+                Select-Object Key, LastModified, Size |
+                Format-Table -AutoSize
+        }
+    }
+}
 
 Write-Host ""
 Write-Host "Full platform provisioning and dynamic Station deployment complete." -ForegroundColor Green
