@@ -6,7 +6,7 @@ metadata:
 spec:
   capacity:
     # EFS is elastic; Kubernetes requires a capacity value for the PV.
-    storage: 1Ti
+    storage: 1Gi
   volumeMode: Filesystem
   accessModes:
     - ReadWriteMany
