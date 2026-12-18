@@ -62,3 +62,4 @@ output "eks_oidc_provider_arn" {
   description = "ARN of the EKS OIDC provider used for IRSA"
   value       = module.eks.oidc_provider_arn
 }
+
