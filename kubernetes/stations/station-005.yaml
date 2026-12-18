@@ -1,0 +1,13 @@
+# Declare station-005's desired state for the controller.
+apiVersion: radio.example.com/v1alpha1
+kind: Station
+metadata:
+  name: station-005
+  namespace: radio-platform
+spec:
+  id: station-005
+  name: BBC Radio 5
+  country: UK
+  genre: Music
+  enabled: true
+  segment_duration_seconds: 60

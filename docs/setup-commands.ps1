@@ -23,394 +23,478 @@ function Test-LastExitCode {
     }
 }
 
+# Resolve the repository root from this script's location in docs/.
+$RepositoryRoot = Split-Path -Parent $PSScriptRoot
+$TerraformDirectory = Join-Path $RepositoryRoot "terraform"
+$StationDirectory = Join-Path $RepositoryRoot "kubernetes\stations"
+
+$Region = "eu-west-2"
+$ClusterName = "radio-platform"
+$Namespace = "radio-platform"
+$ExpectedAccount = "548722508417"
+$RepositoryName = "synthetic-generator"
+$ImageTag = "v0.8.9"
+$BucketName = "jsp-radio-recordings-bucket-2026-demo"
+
 # ------------------------------------------------------------
-# Terraform
+# Required Tool Checks
 # ------------------------------------------------------------
 
-Write-Step "Terraform"
+Write-Step "Check Required Tools"
 
-Set-Location "C:\Users\js105\Documents\Coding_portfolio\radio-recording-platform\terraform"
+foreach ($Tool in @("terraform", "aws", "kubectl", "helm")) {
+    if (-not (Get-Command $Tool -ErrorAction SilentlyContinue)) {
+        throw "Required command '$Tool' was not found in PATH."
+    }
+}
 
-Write-Host "Run terraform plan manually before continuing." -ForegroundColor Yellow
+# ------------------------------------------------------------
+# Terraform Infrastructure
+# ------------------------------------------------------------
+
+Write-Step "Terraform Infrastructure"
+
+Set-Location $TerraformDirectory
+
+# terraform init
+# Test-LastExitCode "terraform init"
+
+# Write-Host "Review the Terraform plan before approving the apply." -ForegroundColor Yellow
+
+# terraform plan
+# Test-LastExitCode "terraform plan"
+
 terraform apply
 Test-LastExitCode "terraform apply"
 
-Write-Step "Verify S3 Gateway Endpoint"
-
-aws ec2 describe-vpc-endpoints `
-    --region eu-west-2 `
-    --filters "Name=tag:Name,Values=radio-recordings-s3-gateway" `
-    --query "VpcEndpoints[].[VpcEndpointId,State,RouteTableIds]" `
-    --output table
-Test-LastExitCode "Verify S3 Gateway Endpoint"
-
 # ------------------------------------------------------------
-# AWS / EKS
+# AWS Identity and EKS Access
 # ------------------------------------------------------------
 
-Write-Step "Updating kubeconfig"
+Write-Step "Verify AWS Identity"
+
+$AwsAccount = aws sts get-caller-identity `
+    --query Account `
+    --output text
+Test-LastExitCode "Check AWS identity"
+
+if ($AwsAccount -ne $ExpectedAccount) {
+    throw "Authenticated to AWS account '$AwsAccount'; expected '$ExpectedAccount'."
+}
+
+Write-Host "AWS account verified: $AwsAccount" -ForegroundColor Green
+
+Write-Step "Update EKS kubeconfig"
 
 aws eks update-kubeconfig `
-    --region eu-west-2 `
-    --name radio-platform
-Test-LastExitCode "aws eks update-kubeconfig"
+    --region $Region `
+    --name $ClusterName
+Test-LastExitCode "Update EKS kubeconfig"
 
-kubectl get nodes
-Test-LastExitCode "kubectl get nodes"
+kubectl get nodes -o wide
+Test-LastExitCode "Connect to EKS and list nodes"
 
 kubectl get pods -n kube-system
-Test-LastExitCode "kubectl get pods in kube-system"
+Test-LastExitCode "List kube-system pods"
 
 # ------------------------------------------------------------
-# ECR
+# Verify S3 Gateway Endpoint Routes
 # ------------------------------------------------------------
 
-Write-Step "Verifying ECR"
+Write-Step "Verify S3 Gateway Endpoint"
 
-aws ecr describe-repositories `
-    --repository-names synthetic-generator `
-    --region eu-west-2|
-    Select-String '"repositories"' -Context 0,12
+$VpcId = terraform output -raw vpc_id
+Test-LastExitCode "Read Terraform VPC output"
 
-Write-Step "Docker Login"
+$PrivateSubnetJson = terraform output -json private_subnet_ids
+Test-LastExitCode "Read Terraform private subnet output"
+$PrivateSubnetIds = $PrivateSubnetJson | ConvertFrom-Json
 
-aws ecr get-login-password `
-    --region eu-west-2 |
-docker login `
-    --username AWS `
-    --password-stdin `
-    548722508417.dkr.ecr.eu-west-2.amazonaws.com
-Test-LastExitCode "Docker login"
+$EndpointId = aws ec2 describe-vpc-endpoints `
+    --region $Region `
+    --filters "Name=vpc-id,Values=$VpcId" `
+              "Name=service-name,Values=com.amazonaws.$Region.s3" `
+              "Name=vpc-endpoint-type,Values=Gateway" `
+    --query "VpcEndpoints[?State=='available'].VpcEndpointId | [0]" `
+    --output text
+Test-LastExitCode "Find S3 Gateway Endpoint"
 
-Write-Step "Push Container"
+if (-not $EndpointId -or $EndpointId -eq "None") {
+    throw "No available S3 Gateway Endpoint found for VPC $VpcId."
+}
 
-$ImageTag = "v0.8.2"
-$RepositoryUri = "548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator"
-$ImageUri = "$RepositoryUri`:$ImageTag"
+foreach ($SubnetId in $PrivateSubnetIds) {
+    $RouteTableId = aws ec2 describe-route-tables `
+        --region $Region `
+        --filters "Name=association.subnet-id,Values=$SubnetId" `
+        --query "RouteTables[0].RouteTableId" `
+        --output text
+    Test-LastExitCode "Find route table for subnet $SubnetId"
+
+    if (-not $RouteTableId -or $RouteTableId -eq "None") {
+        throw "No route table association found for private subnet $SubnetId."
+    }
+
+    $RouteState = aws ec2 describe-route-tables `
+        --region $Region `
+        --route-table-ids $RouteTableId `
+        --query "RouteTables[0].Routes[?GatewayId=='$EndpointId'].State | [0]" `
+        --output text
+    Test-LastExitCode "Check S3 endpoint route for subnet $SubnetId"
+
+    if ($RouteState -ne "active") {
+        throw "S3 endpoint route is not active for subnet $SubnetId."
+    }
+
+    Write-Host "Verified S3 endpoint route: subnet=$SubnetId route-table=$RouteTableId" -ForegroundColor Green
+}
+
+# ------------------------------------------------------------
+# ECR: Build, Login, and Push
+# ------------------------------------------------------------
+
+Write-Step "Build and Push Container"
+
+# Ensure the Docker build context and relative paths are from the repository root.
+Set-Location $RepositoryRoot
+
+$RegistryUri = "${ExpectedAccount}.dkr.ecr.${Region}.amazonaws.com"
+$RepositoryUri = "${RegistryUri}/${RepositoryName}"
+$LocalImage = "${RepositoryName}:${ImageTag}"
+$ImageUri = "${RepositoryUri}:${ImageTag}"
+
+# Confirm that Terraform created the ECR repository.
+$ExistingRepositoryUri = aws ecr describe-repositories `
+    --repository-names $RepositoryName `
+    --region $Region `
+    --query "repositories[0].repositoryUri" `
+    --output text
+Test-LastExitCode "Verify ECR repository"
+
+if ($ExistingRepositoryUri -ne $RepositoryUri) {
+    throw "ECR repository URI mismatch. Expected '$RepositoryUri', received '$ExistingRepositoryUri'."
+}
+
+# Build from the application directory, tagging the image locally.
+docker build `
+    --tag $LocalImage `
+    .\app
+Test-LastExitCode "Build container image"
+
+# Retrieve the ECR password, then send it through stdin to Docker.
+$EcrPassword = aws ecr get-login-password --region $Region
+Test-LastExitCode "Get ECR login password"
+
+if ([string]::IsNullOrWhiteSpace($EcrPassword)) {
+    throw "AWS returned an empty ECR login password."
+}
+
+try {
+    $EcrPassword | docker login `
+        --username AWS `
+        --password-stdin `
+        $RegistryUri
+    Test-LastExitCode "Docker login"
+}
+finally {
+    Remove-Variable EcrPassword -ErrorAction SilentlyContinue
+}
+
+# Tag and push the image to the explicit ECR registry and repository.
+docker tag $LocalImage $ImageUri
+Test-LastExitCode "Tag container image for ECR"
 
 docker push $ImageUri
+Test-LastExitCode "Push container image to ECR"
 
+# Confirm that the pushed tag is available.
 aws ecr describe-images `
-    --repository-name synthetic-generator |
-    Select-String '"imageTags"' -Context 0,2
-
+    --repository-name $RepositoryName `
+    --image-ids "imageTag=$ImageTag" `
+    --region $Region `
+    --query "imageDetails[0].{tag:imageTags[0],status:imageStatus,digest:imageDigest}" `
+    --output table
+Test-LastExitCode "Verify pushed ECR image"
 
 # ------------------------------------------------------------
-# Kubernetes Application
+# Base Kubernetes Resources
 # ------------------------------------------------------------
 
-Set-Location "C:\Users\js105\Documents\Coding_portfolio\radio-recording-platform"
+Set-Location $RepositoryRoot
 
 Write-Step "Deploy Namespace"
 
 kubectl apply -f kubernetes/namespace.yaml
-Test-LastExitCode "Deploy namespace"
+Test-LastExitCode "Apply radio-platform namespace"
 
-kubectl get ns
-
-Write-Step "Deploy Service Account"
+Write-Step "Deploy Worker ServiceAccount"
 
 kubectl apply -f kubernetes/serviceaccount.yaml
-Test-LastExitCode "Deploy service account"
+Test-LastExitCode "Apply worker ServiceAccount"
 
-kubectl get sa synthetic-generator -n radio-platform
+$ServiceAccountJson = kubectl get serviceaccount $RepositoryName `
+    -n $Namespace `
+    -o json
+Test-LastExitCode "Read worker ServiceAccount"
 
-kubectl get sa synthetic-generator -n radio-platform -o yaml |
-    Select-String "role-arn" -Context 0,1
+$ServiceAccount = $ServiceAccountJson | ConvertFrom-Json
+$RoleArn = $ServiceAccount.metadata.annotations.'eks.amazonaws.com/role-arn'
 
-# ------------------------------------------------------------
-# Station Lease RBAC
-# ------------------------------------------------------------
+if (-not $RoleArn) {
+    throw "ServiceAccount $RepositoryName is missing its IRSA role annotation."
+}
 
-Write-Step "Deploy Station Lease RBAC"
+Write-Host "Worker IRSA role: $RoleArn" -ForegroundColor Green
+
+Write-Step "Deploy Worker Lease RBAC"
 
 kubectl apply -f kubernetes/lease-rbac.yaml
-Test-LastExitCode "Deploy Lease RBAC"
+Test-LastExitCode "Apply worker Lease RBAC"
 
-kubectl get role,rolebinding -n radio-platform
-Test-LastExitCode "Get Lease RBAC"
+foreach ($Verb in @("get", "create", "update")) {
+    $Permission = kubectl auth can-i $Verb leases.coordination.k8s.io `
+        --as=system:serviceaccount:${Namespace}:$RepositoryName `
+        -n $Namespace
+    Test-LastExitCode "Check worker Lease permission: $Verb"
 
-kubectl auth can-i create leases.coordination.k8s.io `
-    --as=system:serviceaccount:radio-platform:synthetic-generator `
-    -n radio-platform
-Test-LastExitCode "Check create Lease permission"
-
-kubectl auth can-i update leases.coordination.k8s.io `
-    --as=system:serviceaccount:radio-platform:synthetic-generator `
-    -n radio-platform
-Test-LastExitCode "Check update Lease permission"
-
-# ------------------------------------------------------------
-# Station Configuration
-# ------------------------------------------------------------
-
-Write-Step "Deploy Station Configuration"
-
-kubectl apply -f kubernetes/stations-configmap.yaml
-Test-LastExitCode "Deploy station ConfigMap"
-
-kubectl get configmap station-config -n radio-platform
-
-# ------------------------------------------------------------
-# Persistent Storage Status
-# ------------------------------------------------------------
-
-Write-Step "Persistent Storage Status"
-
-kubectl apply -f kubernetes/persistent-volume-claim.yaml
-Test-LastExitCode "Deploy persistent-volume claim"
-
-kubectl get pvc -n radio-platform
-kubectl describe pvc generator-storage -n radio-platform
-
-Write-Host ""
-Write-Host "The current station worker manifests do not mount generator-storage." -ForegroundColor Yellow
-Write-Host "/app/output is currently container-local and ephemeral." -ForegroundColor Yellow
-Write-Host "WaitForFirstConsumer is expected until a pod mounts this claim." -ForegroundColor Yellow
-
-# ------------------------------------------------------------
-# Station Worker Deployments
-# ------------------------------------------------------------
-
-Write-Step "Deploy Application"
-
-kubectl apply -f kubernetes/station-worker.yaml
-Test-LastExitCode "Deploy station workers"
-
-$Deployments = @(
-    "station-001-worker",
-    "station-002-worker",
-    "station-003-worker",
-    "station-004-worker"
-)
-
-foreach ($Deployment in $Deployments) {
-    kubectl rollout status `
-        deployment/$Deployment `
-        -n radio-platform `
-        --timeout=300s
-    Test-LastExitCode "Rollout $Deployment"
+    if ($Permission.Trim() -ne "yes") {
+        throw "Worker ServiceAccount cannot $Verb Leases in namespace $Namespace."
+    }
 }
 
-kubectl get deployments -n radio-platform
-kubectl get pods -n radio-platform --show-labels
+Write-Host "Worker Lease permissions verified." -ForegroundColor Green
 
 # ------------------------------------------------------------
-# Verify Station Leases
+# Service
 # ------------------------------------------------------------
 
-Write-Step "Verify Station Leases"
-
-kubectl get leases -n radio-platform
-Test-LastExitCode "Get station Leases"
-
-kubectl get leases -n radio-platform `
-    -o custom-columns="NAME:.metadata.name,HOLDER:.spec.holderIdentity,DURATION:.spec.leaseDurationSeconds,RENEWED:.spec.renewTime"
-
-foreach ($Station in @("station-001", "station-002", "station-003", "station-004")) {
-    kubectl describe lease $Station -n radio-platform |
-        Select-String "HolderIdentity|LeaseDurationSeconds|RenewTime|AcquireTime"
-}
-
-# ------------------------------------------------------------
-# Deploy Service
-# ------------------------------------------------------------
-
-Write-Step "Deploy Service"
+Write-Step "Deploy Worker Service"
 
 kubectl apply -f kubernetes/service.yaml
-Test-LastExitCode "Deploy synthetic-generator Service"
+Test-LastExitCode "Apply $RepositoryName Service"
 
-kubectl get svc synthetic-generator `
-    -n radio-platform `
-    --show-labels
-
-kubectl get endpoints synthetic-generator -n radio-platform
-kubectl get endpointslices -n radio-platform `
-    -l kubernetes.io/service-name=synthetic-generator
+kubectl get service synthetic-generator -n $Namespace
+Test-LastExitCode "Verify synthetic-generator Service"
 
 # ------------------------------------------------------------
-# Application Logs
+# Dynamic Station Controller
 # ------------------------------------------------------------
 
-Write-Step "Recent Application Logs"
+Write-Step "Deploy Station CRD"
 
-foreach ($Deployment in $Deployments) {
-    Write-Host ""
-    Write-Host "Logs: $Deployment" -ForegroundColor Yellow
+kubectl apply -f kubernetes/station-crd.yaml
+Test-LastExitCode "Apply Station CRD"
 
-    kubectl logs deployment/$Deployment `
-        -n radio-platform `
-        --tail=25
+kubectl wait `
+    --for=condition=Established `
+    crd/stations.radio.example.com `
+    --timeout=60s
+Test-LastExitCode "Wait for Station CRD"
+
+Write-Step "Deploy Station Controller RBAC"
+
+kubectl apply -f kubernetes/station-controller-rbac.yaml
+Test-LastExitCode "Apply Station controller RBAC"
+
+Write-Step "Deploy Station Controller"
+
+kubectl apply -f kubernetes/station-controller.yaml
+Test-LastExitCode "Apply Station controller Deployment"
+
+kubectl rollout status `
+    deployment/station-controller `
+    -n $Namespace `
+    --timeout=180s
+Test-LastExitCode "Wait for Station controller rollout"
+
+# ------------------------------------------------------------
+# Dynamic Stations: Apply All YAML Files in kubernetes/stations
+# ------------------------------------------------------------
+
+Write-Step "Apply Dynamic Station Resources"
+
+if (-not (Test-Path $StationDirectory)) {
+    throw "Station manifest directory not found: $StationDirectory"
+}
+
+$StationFiles = Get-ChildItem -Path $StationDirectory -File |
+    Where-Object { $_.Extension -in @(".yaml", ".yml") }
+
+if (-not $StationFiles) {
+    throw "No Station YAML files found in $StationDirectory."
+}
+
+Write-Host "Station manifests:" -ForegroundColor Yellow
+$StationFiles | ForEach-Object { Write-Host "  $($_.Name)" }
+
+kubectl apply -f $StationDirectory
+Test-LastExitCode "Apply dynamic Station resources"
+
+$StationsJson = kubectl get stations -n $Namespace -o json
+Test-LastExitCode "List dynamic Station resources"
+
+$Stations = ($StationsJson | ConvertFrom-Json).items
+
+foreach ($Station in $Stations) {
+    $StationName = $Station.metadata.name
+    $StationId = $Station.spec.id
+    $WorkerDeployment = "$StationId-worker"
+
+    Write-Step "Wait for $StationName"
+
+    $Deadline = (Get-Date).AddMinutes(5)
+    $Ready = $false
+    $StatusMessage = ""
+
+    while ((Get-Date) -lt $Deadline) {
+        $StationJson = kubectl get station $StationName `
+            -n $Namespace `
+            -o json
+        Test-LastExitCode "Read $StationName status"
+
+        $CurrentStation = $StationJson | ConvertFrom-Json
+        $Ready = $CurrentStation.status.ready -eq $true
+        $StatusMessage = $CurrentStation.status.message
+
+        if ($Ready) {
+            break
+        }
+
+        Start-Sleep -Seconds 5
+    }
+
+    if (-not $Ready) {
+        throw "$StationName did not become ready within 5 minutes. Status: $StatusMessage"
+    }
+
+    kubectl rollout status `
+        deployment/$WorkerDeployment `
+        -n $Namespace `
+        --timeout=300s
+    Test-LastExitCode "Wait for $WorkerDeployment rollout"
+
+    Write-Host "$StationName is ready: $StatusMessage" -ForegroundColor Green
 }
 
 # ------------------------------------------------------------
-# Station Configuration Verification
+# Monitoring Stack and Observability
 # ------------------------------------------------------------
 
-Write-Step "Validate Station Worker Configuration"
-
-$PodName = kubectl get pod `
-    -n radio-platform `
-    -l station-id=station-001 `
-    -o jsonpath="{.items[0].metadata.name}"
-
-if (-not $PodName) {
-    throw "Could not find a station-001 worker pod"
-}
-
-Write-Host ""
-Write-Host "Station 001 Pod: $PodName" -ForegroundColor Yellow
-
-kubectl exec -n radio-platform $PodName `
-    -- printenv STATION_ID LEASES_ENABLED POD_NAME STATIONS_CONFIG_PATH OUTPUT_DIR
-
-kubectl exec -n radio-platform $PodName `
-    -- sh -c "head -20 /app/stations.yaml"
-
-$PersistentClaimName = kubectl get pod `
-    -n radio-platform `
-    -l station-id=station-001 `
-    -o jsonpath="{.items[0].spec.volumes[*].persistentVolumeClaim.claimName}"
-
-Write-Host ""
-if ($PersistentClaimName) {
-    Write-Host "Persistent claim mounted: $PersistentClaimName" -ForegroundColor Yellow
-}
-else {
-    Write-Host "No persistent claim mounted by station-001." -ForegroundColor Yellow
-    Write-Host "The current spool uses container-local /app/output." -ForegroundColor Yellow
-}
-
-# ------------------------------------------------------------
-# Verify S3 Uploads
-# ------------------------------------------------------------
-
-Write-Step "Verify S3 Uploads"
-
-Write-Host ""
-aws s3 ls `
-s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
---recursive |
-Select-Object -Last 2
-Test-LastExitCode "List S3 objects"
-Write-Host ""
-aws s3 ls `
-s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
---recursive |
-Select-Object -Last 2
-Test-LastExitCode "List S3 objects"
-Write-Host ""
-aws s3 ls `
-s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
---recursive |
-Select-Object -Last 2
-Test-LastExitCode "List S3 objects"
-Write-Host ""
-aws s3 ls `
-s3://jsp-radio-recordings-bucket-2026-demo/station-001/ `
---recursive |
-Select-Object -Last 2
-Test-LastExitCode "List S3 objects"
-Write-Host ""
-
-# ------------------------------------------------------------
-# Monitoring Stack
-# ------------------------------------------------------------
-
-Write-Step "Monitoring"
+Write-Step "Install Monitoring Stack"
 
 kubectl create namespace monitoring `
     --dry-run=client `
     -o yaml |
-kubectl apply -f -
+    kubectl apply -f -
 Test-LastExitCode "Create monitoring namespace"
 
 helm repo add prometheus-community `
     https://prometheus-community.github.io/helm-charts
+Test-LastExitCode "Add Prometheus Community Helm repository"
+
 helm repo update
 Test-LastExitCode "Update Helm repositories"
 
 helm upgrade --install `
     monitoring `
     prometheus-community/kube-prometheus-stack `
-    -n monitoring
+    -n monitoring `
+    --create-namespace `
+    --wait `
+    --timeout 10m
 Test-LastExitCode "Install kube-prometheus-stack"
 
-Write-Step "Waiting For Prometheus Stack"
-
-kubectl rollout status `
-    deployment/monitoring-grafana `
-    -n monitoring `
-    --timeout=300s
-Test-LastExitCode "Grafana rollout"
-
-kubectl get pods -n monitoring
-
-# ------------------------------------------------------------
-# Observability
-# ------------------------------------------------------------
-
-Write-Step "Deploy Observability"
+Write-Step "Deploy Observability Resources"
 
 kubectl apply -f observability/servicemonitor.yaml
-Test-LastExitCode "Deploy ServiceMonitor"
+Test-LastExitCode "Apply ServiceMonitor"
 
 kubectl apply -f observability/prometheus-rules.yaml
-Test-LastExitCode "Deploy PrometheusRules"
-
-Write-Host ""
-
-kubectl get servicemonitors -A
-Write-Host ""
-
-kubectl get prometheusrules -A
-Write-Host ""
-
-kubectl get prometheusrule `
-    radio-platform-alerts `
-    -n monitoring `
-    --show-labels
-
-# # ------------------------------------------------------------
-# # Grafana Password
-# # ------------------------------------------------------------
-
-# Write-Step "Grafana Credentials"
-
-# $GrafanaPassword = (
-#     kubectl get secret monitoring-grafana `
-#         -n monitoring `
-#         -o jsonpath="{.data.admin-password}"
-# )
-
-# if ($GrafanaPassword) {
-#     $GrafanaPassword = [System.Text.Encoding]::UTF8.GetString(
-#         [System.Convert]::FromBase64String($GrafanaPassword)
-#     )
-
-#     Write-Host ""
-#     Write-Host "Grafana password is available in the monitoring-grafana secret." -ForegroundColor Yellow
-#     Write-Host "Username: admin" -ForegroundColor Green
-# }
-# else {
-#     Write-Host "Could not read the Grafana admin password." -ForegroundColor Red
-# }
+Test-LastExitCode "Apply Prometheus rules"
 
 # ------------------------------------------------------------
-# Platform Verification
+# Final Verification
 # ------------------------------------------------------------
 
-Write-Step "Platform Verification"
+Write-Step "Verify Platform"
 
-kubectl get pods -n radio-platform
-kubectl get deployments -n radio-platform
-kubectl get leases -n radio-platform
-kubectl get endpointslices -n radio-platform
-kubectl get pvc -n radio-platform
+kubectl get nodes -o wide
+Test-LastExitCode "List EKS nodes"
+
+kubectl get deployments -n $Namespace
+Test-LastExitCode "List platform Deployments"
+
+kubectl get pods -n $Namespace --show-labels
+Test-LastExitCode "List platform pods"
+
+kubectl get leases -n $Namespace
+Test-LastExitCode "List station Leases"
+
+kubectl get stations -n $Namespace
+Test-LastExitCode "List dynamic Stations"
+
 kubectl get servicemonitors -A
+Test-LastExitCode "List ServiceMonitors"
+
 kubectl get prometheusrules -A
-kubectl get pods -n monitoring
+Test-LastExitCode "List Prometheus rules"
 
 Write-Host ""
-Write-Host "Setup complete." -ForegroundColor Green
+Write-Host "Dynamic Station controller logs:" -ForegroundColor Yellow
+kubectl logs deployment/station-controller `
+    -n $Namespace `
+    --tail=50
+Test-LastExitCode "Read Station controller logs"
+
+Write-Step "Recent S3 Objects for Active Stations"
+
+$StationsJson = kubectl get stations `
+    -n $Namespace `
+    -o json
+Test-LastExitCode "Get Station resources"
+
+$StationResources = $StationsJson | ConvertFrom-Json
+$ActiveStations = @(
+    $StationResources.items |
+        Where-Object {
+            $_.spec.enabled -eq $true -and $_.status.ready -eq $true
+        }
+)
+
+if ($ActiveStations.Count -eq 0) {
+    Write-Host "No enabled, ready Stations found." -ForegroundColor Yellow
+}
+else {
+    foreach ($Station in $ActiveStations) {
+        $StationId = $Station.spec.id
+        $Prefix = "$StationId/"
+
+        Write-Host ""
+        Write-Host "Last 4 S3 objects for ${StationId}:" -ForegroundColor Yellow
+
+        $ObjectsJson = aws s3api list-objects-v2 `
+            --bucket $BucketName `
+            --prefix $Prefix `
+            --output json
+        Test-LastExitCode "List S3 objects for $StationId"
+
+        $S3Response = $ObjectsJson | ConvertFrom-Json
+        $RecentObjects = @(
+            $S3Response.Contents |
+                Sort-Object LastModified -Descending |
+                Select-Object -First 4
+        )
+
+        if ($RecentObjects.Count -eq 0) {
+            Write-Host "No objects found under s3://$BucketName/$Prefix" -ForegroundColor DarkYellow
+        }
+        else {
+            $RecentObjects |
+                Select-Object Key, LastModified, Size |
+                Format-Table -AutoSize
+        }
+    }
+}
+
+Write-Host ""
+Write-Host "Full platform provisioning and dynamic Station deployment complete." -ForegroundColor Green

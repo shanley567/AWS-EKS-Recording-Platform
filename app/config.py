@@ -89,7 +89,6 @@ def load_stations(stations_file: Path) -> list[dict]:
     required_fields = (
         "id",
         "name",
-        "stream_url",
         "country",
         "genre",
         "enabled",

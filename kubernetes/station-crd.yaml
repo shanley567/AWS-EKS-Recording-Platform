@@ -1,0 +1,67 @@
+# Register Station resources with Kubernetes and validate their spec.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: stations.radio.example.com
+spec:
+  group: radio.example.com
+  scope: Namespaced
+  names:
+    plural: stations
+    singular: station
+    kind: Station
+    shortNames: [stn]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {} # Allow the controller to report observed state separately.
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              # Require fields the controller uses, so Kubernetes rejects invalid
+              # Station resources before reconciliation begins.
+              required:
+                - id
+                - name
+                - country
+                - genre
+                - enabled
+                - segment_duration_seconds
+
+              properties:
+                id:
+                  type: string
+                  minLength: 1
+                  pattern: "^[a-z0-9-]+$"
+                name:
+                  type: string
+                  minLength: 1
+                country:
+                  type: string
+                  minLength: 1
+                genre:
+                  type: string
+                  minLength: 1
+                enabled:
+                  type: boolean
+                segment_duration_seconds:
+                  type: integer
+                  minimum: 1
+
+
+            status:
+              type: object
+              properties:
+                observedGeneration:
+                  type: integer
+                ready:
+                  type: boolean
+                message:
+                  type: string
+
+                          

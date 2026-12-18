@@ -1,0 +1,45 @@
+# Run one controller replica using its dedicated ServiceAccount.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: station-controller
+  namespace: radio-platform
+spec:
+  # The controller has one replica and no leader election; replace it
+  # sequentially instead of requiring a surge pod the nodes cannot fit.
+  strategy:
+    type: Recreate
+  replicas: 1
+  selector:
+    matchLabels:
+      app: station-controller
+  template:
+    metadata:
+      labels:
+        app: station-controller
+    spec:
+      serviceAccountName: station-controller
+      containers:
+        - name: controller
+          # Push an image that includes app/station_controller.py.
+          image: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.8.9
+          imagePullPolicy: Always
+          command: ["python", "station_controller.py"]
+          env:
+            # The controller watches and writes resources in its own namespace.
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+
+             # Image to use for the station worker Deployments it creates.
+            - name: WORKER_IMAGE
+              value: 548722508417.dkr.ecr.eu-west-2.amazonaws.com/synthetic-generator:v0.8.9
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
