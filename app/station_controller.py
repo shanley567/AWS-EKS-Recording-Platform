@@ -273,7 +273,11 @@ def worker_deployment(station):
                                     "mountPath": CONFIG_MOUNT_PATH,
                                     "subPath": "stations.yaml",
                                     "readOnly": True,
-                                }
+                                },
+                                {
+                                "name": "recording-spool",
+                                "mountPath": "/app/output",
+                            }
                             ],
                             "resources": {
                                 "requests": {"cpu": "100m", "memory": "128Mi"},
