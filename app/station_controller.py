@@ -228,6 +228,21 @@ def worker_deployment(station):
                 "spec": {
                     "serviceAccountName": WORKER_SERVICE_ACCOUNT,
                     "terminationGracePeriodSeconds": 120,
+                                        "topologySpreadConstraints": [
+                        {
+                            # Spread different station workers across zones
+                            # when capacity allows. A single worker remains
+                            # schedulable if only one zone has capacity.
+                            "maxSkew": 1,
+                            "topologyKey": "topology.kubernetes.io/zone",
+                            "whenUnsatisfiable": "ScheduleAnyway",
+                            "labelSelector": {
+                                "matchLabels": {
+                                    "app": "station-worker",
+                                }
+                            },
+                        }
+                    ],
                     "containers": [
                         {
                             "name": "station-worker",
