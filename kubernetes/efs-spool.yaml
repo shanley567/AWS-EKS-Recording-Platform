@@ -16,9 +16,7 @@ spec:
     - tls
   csi:
     driver: efs.csi.aws.com
-    # Replace placeholders with terraform outputs:
-    # fs-...::fsap-...
-    volumeHandle: <EFS_FILE_SYSTEM_ID>::<EFS_ACCESS_POINT_ID>
+    volumeHandle: fs-0d2ea06038fabd93d::fsap-0c0274b882012e8f0
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
