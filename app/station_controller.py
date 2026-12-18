@@ -303,6 +303,12 @@ def worker_deployment(station):
                         {
                             "name": "station-config",
                             "configMap": {"name": f'{spec["id"]}-config'},
+                        },
+                                                {
+                            "name": "recording-spool",
+                            "persistentVolumeClaim": {
+                                "claimName": "radio-platform-spool",
+                            }
                         }
                     ],
                 },
