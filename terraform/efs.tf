@@ -2,9 +2,21 @@
 # Regional EFS recording spool
 # --------------------------------------------------
 
-data "aws_subnet" "private" {
-  for_each = toset(module.vpc.private_subnets)
-  id       = each.value
+# Use stable numeric keys: the number and indexes of private subnets
+# are known at plan time, even though their IDs are not.
+locals {
+  private_subnets_by_index = {
+    for index, subnet_id in module.vpc.private_subnets :
+    tostring(index) => subnet_id
+  }
+}
+
+resource "aws_efs_mount_target" "spool" {
+  for_each = local.private_subnets_by_index
+
+  file_system_id  = aws_efs_file_system.spool.id
+  subnet_id       = each.value
+  security_groups = [aws_security_group.efs_spool.id]
 }
 
 resource "aws_security_group" "efs_spool" {
@@ -47,18 +59,6 @@ resource "aws_efs_file_system" "spool" {
   }
 }
 
-# EFS permits one mount target per AZ. This map deduplicates subnets
-# that happen to be in the same AZ.
-resource "aws_efs_mount_target" "spool" {
-  for_each = {
-    for subnet_id, subnet in data.aws_subnet.private :
-    subnet.availability_zone => subnet_id
-  }
-
-  file_system_id  = aws_efs_file_system.spool.id
-  subnet_id       = each.value
-  security_groups = [aws_security_group.efs_spool.id]
-}
 
 resource "aws_efs_access_point" "spool" {
   file_system_id = aws_efs_file_system.spool.id

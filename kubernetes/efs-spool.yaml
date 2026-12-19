@@ -16,7 +16,7 @@ spec:
     - tls
   csi:
     driver: efs.csi.aws.com
-    volumeHandle: fs-0d2ea06038fabd93d::fsap-0c0274b882012e8f0
+    volumeHandle: __EFS_VOLUME_HANDLE__
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
