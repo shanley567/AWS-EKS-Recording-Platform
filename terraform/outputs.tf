@@ -62,3 +62,13 @@ output "eks_oidc_provider_arn" {
   description = "ARN of the EKS OIDC provider used for IRSA"
   value       = module.eks.oidc_provider_arn
 }
+
+output "spool_efs_file_system_id" {
+  description = "Regional EFS filesystem for the recording spool"
+  value       = aws_efs_file_system.spool.id
+}
+
+output "spool_efs_access_point_id" {
+  description = "EFS access point for the recording spool"
+  value       = aws_efs_access_point.spool.id
+}

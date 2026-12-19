@@ -496,3 +496,4 @@ def process_spool(
 def create_s3_client():
     """Create an S3 client using boto3's normal credential chain."""
     return boto3.client("s3")
+

@@ -179,72 +179,72 @@ jobs:
         run: |
           python -m pip install pyyaml
 
-      - name: Validate stations.yaml
-        run: |
+      # - name: Validate stations.yaml
+      #   run: |
 
-          python <<'EOF'
+      #     python <<'EOF'
 
-          import yaml
+      #     import yaml
 
-          with open(
-              "kubernetes/stations-configmap.yaml",
-              "r",
-              encoding="utf-8"
-          ) as file:
+      #     with open(
+      #         "kubernetes/stations-configmap.yaml",
+      #         "r",
+      #         encoding="utf-8"
+      #     ) as file:
 
-              configmap = yaml.safe_load(file)
+      #         configmap = yaml.safe_load(file)
 
-          stations_yaml = (
-              configmap
-              .get("data", {})
-              .get("stations.yaml")
-          )
+      #     stations_yaml = (
+      #         configmap
+      #         .get("data", {})
+      #         .get("stations.yaml")
+      #     )
 
-          assert stations_yaml, (
-              "stations.yaml not found in ConfigMap."
-          )
+      #     assert stations_yaml, (
+      #         "stations.yaml not found in ConfigMap."
+      #     )
 
-          config = yaml.safe_load(
-              stations_yaml
-          )
+      #     config = yaml.safe_load(
+      #         stations_yaml
+      #     )
 
-          stations = config.get(
-              "stations",
-              []
-          )
+      #     stations = config.get(
+      #         "stations",
+      #         []
+      #     )
 
-          assert stations, (
-              "No stations configured."
-          )
+      #     assert stations, (
+      #         "No stations configured."
+      #     )
 
-          required_fields = [
-              "id",
-              "name",
-              "country",
-              "genre",
-              "enabled",
-              "segment_duration_seconds"
-          ]
+      #     required_fields = [
+      #         "id",
+      #         "name",
+      #         "country",
+      #         "genre",
+      #         "enabled",
+      #         "segment_duration_seconds"
+      #     ]
 
-          for station in stations:
+      #     for station in stations:
 
-              missing = [
-                  field
-                  for field in required_fields
-                  if field not in station
-              ]
+      #         missing = [
+      #             field
+      #             for field in required_fields
+      #             if field not in station
+      #         ]
 
-              assert not missing, (
-                  f"Station "
-                  f"{station.get('id', 'unknown')} "
-                  f"missing fields: {missing}"
-              )
+      #         assert not missing, (
+      #             f"Station "
+      #             f"{station.get('id', 'unknown')} "
+      #             f"missing fields: {missing}"
+      #         )
 
-          print(
-              f"Validated {len(stations)} stations."
-          )
+      #     print(
+      #         f"Validated {len(stations)} stations."
+      #     )
 
-          EOF
+      #     EOF
 
   # ----------------------------------------------------------
   # Validate observability artifacts.

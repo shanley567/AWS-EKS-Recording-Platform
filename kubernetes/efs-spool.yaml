@@ -1,0 +1,33 @@
+# A static PersistentVolume backed by the Regional EFS access point.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: radio-platform-spool
+spec:
+  capacity:
+    # EFS is elastic; Kubernetes requires a capacity value for the PV.
+    storage: 1Gi
+  volumeMode: Filesystem
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - tls
+  csi:
+    driver: efs.csi.aws.com
+    volumeHandle: __EFS_VOLUME_HANDLE__
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: radio-platform-spool
+  namespace: radio-platform
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: radio-platform-spool
+  resources:
+    requests:
+      storage: 1Gi

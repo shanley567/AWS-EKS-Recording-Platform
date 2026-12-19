@@ -37,6 +37,11 @@ module "eks" {
     aws-ebs-csi-driver = {
       service_account_role_arn = aws_iam_role.ebs_csi_driver.arn
     }
+
+    # EFS CSI Driver.  
+    aws-efs-csi-driver = {
+      service_account_role_arn = aws_iam_role.efs_csi_driver.arn
+    }
   }
 
   # Grant cluster creator admin permissions.

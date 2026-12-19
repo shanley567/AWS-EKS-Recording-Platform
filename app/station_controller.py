@@ -228,6 +228,21 @@ def worker_deployment(station):
                 "spec": {
                     "serviceAccountName": WORKER_SERVICE_ACCOUNT,
                     "terminationGracePeriodSeconds": 120,
+                                        "topologySpreadConstraints": [
+                        {
+                            # Spread different station workers across zones
+                            # when capacity allows. A single worker remains
+                            # schedulable if only one zone has capacity.
+                            "maxSkew": 1,
+                            "topologyKey": "topology.kubernetes.io/zone",
+                            "whenUnsatisfiable": "ScheduleAnyway",
+                            "labelSelector": {
+                                "matchLabels": {
+                                    "app": "station-worker",
+                                }
+                            },
+                        }
+                    ],
                     "containers": [
                         {
                             "name": "station-worker",
@@ -273,7 +288,11 @@ def worker_deployment(station):
                                     "mountPath": CONFIG_MOUNT_PATH,
                                     "subPath": "stations.yaml",
                                     "readOnly": True,
-                                }
+                                },
+                                {
+                                "name": "recording-spool",
+                                "mountPath": "/app/output",
+                            }
                             ],
                             "resources": {
                                 "requests": {"cpu": "100m", "memory": "128Mi"},
@@ -299,6 +318,12 @@ def worker_deployment(station):
                         {
                             "name": "station-config",
                             "configMap": {"name": f'{spec["id"]}-config'},
+                        },
+                                                {
+                            "name": "recording-spool",
+                            "persistentVolumeClaim": {
+                                "claimName": "radio-platform-spool",
+                            }
                         }
                     ],
                 },

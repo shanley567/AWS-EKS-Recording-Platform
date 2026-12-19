@@ -23,17 +23,25 @@ function Test-LastExitCode {
     }
 }
 
-# Resolve the repository root from docs/setup-scripts/.
+# This script is in docs/setup-scripts/.
 $RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $TerraformDirectory = Join-Path $RepositoryRoot "terraform"
 $StationDirectory = Join-Path $RepositoryRoot "kubernetes\stations"
+
+if (-not (Test-Path -LiteralPath $TerraformDirectory -PathType Container)) {
+    throw "Terraform directory not found: $TerraformDirectory"
+}
+
+if (-not (Test-Path -LiteralPath $StationDirectory -PathType Container)) {
+    throw "Station manifest directory not found: $StationDirectory"
+}
 
 $Region = "eu-west-2"
 $ClusterName = "radio-platform"
 $Namespace = "radio-platform"
 $ExpectedAccount = "548722508417"
 $RepositoryName = "synthetic-generator"
-$ImageTag = "v0.8.9"
+$ImageTag = "v0.9.0"
 $BucketName = "jsp-radio-recordings-bucket-2026-demo"
 
 # ------------------------------------------------------------
@@ -277,6 +285,74 @@ kubectl get service synthetic-generator -n $Namespace
 Test-LastExitCode "Verify synthetic-generator Service"
 
 # ------------------------------------------------------------
+# Deploy EFS Spool from Current Terraform Outputs
+# ------------------------------------------------------------
+
+Write-Step "Deploy EFS Spool"
+
+Push-Location -LiteralPath $TerraformDirectory
+try {
+    $EfsFileSystemId = terraform output -raw spool_efs_file_system_id
+    Test-LastExitCode "Read EFS file system ID from Terraform"
+
+    $EfsAccessPointId = terraform output -raw spool_efs_access_point_id
+    Test-LastExitCode "Read EFS access point ID from Terraform"
+}
+finally {
+    Pop-Location
+}
+
+if ($EfsFileSystemId -notmatch '^fs-[0-9a-f]+$') {
+    throw "Terraform returned an invalid EFS file system ID: '$EfsFileSystemId'"
+}
+
+if ($EfsAccessPointId -notmatch '^fsap-[0-9a-f]+$') {
+    throw "Terraform returned an invalid EFS access point ID: '$EfsAccessPointId'"
+}
+
+$EfsManifestPath = Join-Path $RepositoryRoot "kubernetes\efs-spool.yaml"
+$EfsManifest = Get-Content -Path $EfsManifestPath -Raw
+
+$Placeholder = '__EFS_VOLUME_HANDLE__'
+if (-not $EfsManifest.Contains($Placeholder)) {
+    throw "Expected $Placeholder in $EfsManifestPath; refusing to apply a possibly stale EFS handle."
+}
+
+$EfsVolumeHandle = "${EfsFileSystemId}::${EfsAccessPointId}"
+$RenderedEfsManifest = $EfsManifest.Replace($Placeholder, $EfsVolumeHandle)
+$TemporaryEfsManifest = Join-Path `
+    ([System.IO.Path]::GetTempPath()) `
+    ("radio-platform-efs-spool-" + [guid]::NewGuid().ToString() + ".yaml")
+
+try {
+    Set-Content `
+        -Path $TemporaryEfsManifest `
+        -Value $RenderedEfsManifest `
+        -Encoding UTF8
+
+    kubectl apply -f $TemporaryEfsManifest
+    Test-LastExitCode "Apply EFS spool PersistentVolume and PersistentVolumeClaim"
+}
+finally {
+    if (Test-Path $TemporaryEfsManifest) {
+        Remove-Item -Path $TemporaryEfsManifest -Force
+    }
+}
+
+kubectl wait `
+    --for=jsonpath='{.status.phase}'=Bound `
+    pvc/radio-platform-spool `
+    -n $Namespace `
+    --timeout=180s
+Test-LastExitCode "Wait for EFS spool PVC to bind"
+
+kubectl get pv radio-platform-spool
+Test-LastExitCode "Verify EFS spool PersistentVolume"
+
+kubectl get pvc radio-platform-spool -n $Namespace
+Test-LastExitCode "Verify EFS spool PersistentVolumeClaim"
+
+# ------------------------------------------------------------
 # Dynamic Station Controller
 # ------------------------------------------------------------
 
@@ -342,7 +418,7 @@ foreach ($Station in $Stations) {
 
     Write-Step "Wait for $StationName"
 
-    $Deadline = (Get-Date).AddMinutes(5)
+    $Deadline = (Get-Date).AddMinutes(1)
     $Ready = $false
     $StatusMessage = ""
 
@@ -370,7 +446,7 @@ foreach ($Station in $Stations) {
     kubectl rollout status `
         deployment/$WorkerDeployment `
         -n $Namespace `
-        --timeout=300s
+        --timeout=100s
     Test-LastExitCode "Wait for $WorkerDeployment rollout"
 
     Write-Host "$StationName is ready: $StatusMessage" -ForegroundColor Green
