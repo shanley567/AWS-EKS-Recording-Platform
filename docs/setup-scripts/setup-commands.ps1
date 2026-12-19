@@ -23,10 +23,18 @@ function Test-LastExitCode {
     }
 }
 
-# Resolve the repository root from docs/setup-scripts/.
+# This script is in docs/setup-scripts/.
 $RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $TerraformDirectory = Join-Path $RepositoryRoot "terraform"
 $StationDirectory = Join-Path $RepositoryRoot "kubernetes\stations"
+
+if (-not (Test-Path -LiteralPath $TerraformDirectory -PathType Container)) {
+    throw "Terraform directory not found: $TerraformDirectory"
+}
+
+if (-not (Test-Path -LiteralPath $StationDirectory -PathType Container)) {
+    throw "Station manifest directory not found: $StationDirectory"
+}
 
 $Region = "eu-west-2"
 $ClusterName = "radio-platform"
@@ -282,7 +290,7 @@ Test-LastExitCode "Verify synthetic-generator Service"
 
 Write-Step "Deploy EFS Spool"
 
-Push-Location $TerraformDirectory
+Push-Location -LiteralPath $TerraformDirectory
 try {
     $EfsFileSystemId = terraform output -raw spool_efs_file_system_id
     Test-LastExitCode "Read EFS file system ID from Terraform"
